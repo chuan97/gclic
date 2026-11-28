@@ -532,10 +532,77 @@ fn a_file_is_staged_and_committed_from_the_changes_pane() {
         "Edit the README"
     );
     assert_eq!(git::status(&repo).unwrap(), git::Status::default());
-    // With nothing staged, c says so rather than open the box.
+    // With nothing changed, c says so rather than open the box.
     press(&mut app, KeyCode::Char('c'));
     assert!(matches!(app.modal, Modal::None));
-    assert_eq!(app.message, "Nothing staged to commit");
+    assert_eq!(app.message, "Nothing to commit");
+}
+
+#[test]
+fn with_nothing_staged_c_commits_every_change_once_confirmed() {
+    let repo = TestRepo::with_history();
+    repo.write("README.md", "# Test\n\nEdited.\n");
+    repo.write("new.txt", "new\n");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    assert!(app.hints().contains(&("c", "commit all")));
+    press(&mut app, KeyCode::Char('c'));
+    assert!(screen(&mut app).contains("Commit all changes: 2 files"));
+    // Nothing is staged until it's confirmed, so esc leaves things be.
+    assert!(git::status(&repo).unwrap().staged.is_empty());
+    type_text(&mut app, "Both");
+    press(&mut app, KeyCode::Esc);
+    assert!(git::status(&repo).unwrap().staged.is_empty());
+    press(&mut app, KeyCode::Char('c'));
+    ctrl(&mut app, 's');
+    assert_eq!(app.message, "Committed");
+    assert_eq!(git::status(&repo).unwrap(), git::Status::default());
+    assert_eq!(git::commit_files(&repo, "HEAD").unwrap().len(), 2);
+}
+
+#[test]
+fn a_failed_commit_of_every_change_leaves_nothing_staged() {
+    let repo = TestRepo::with_history();
+    repo.write("README.md", "edited\n");
+    // A hook that refuses every commit, kept outside the repo's files.
+    let hooks = TestRepo::new();
+    hooks.write("pre-commit", "#!/bin/sh\necho refused >&2\nexit 1\n");
+    repo.git(&[
+        "config",
+        "core.hooksPath",
+        &hooks.file("").display().to_string(),
+    ]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            hooks.file("pre-commit"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "Nope");
+    ctrl(&mut app, 's');
+    assert!(matches!(app.modal, Modal::Error(_)));
+    assert!(git::status(&repo).unwrap().staged.is_empty());
+}
+
+#[test]
+fn c_with_only_conflicts_asks_to_resolve_them_first() {
+    let repo = TestRepo::with_history();
+    repo.conflicting_merge("clash.txt");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    press(&mut app, KeyCode::Char('c'));
+    assert!(matches!(app.modal, Modal::None));
+    assert!(
+        app.message.starts_with("Resolve the conflicts"),
+        "{}",
+        app.message
+    );
 }
 
 #[test]

@@ -62,7 +62,7 @@ In [Ghostty](https://ghostty.org), [kitty](https://sw.kovidgoyal.net/kitty/) and
 
 ## Staging and commit
 
-The Changes pane lists staged and unstaged files, each name followed by its folder. `space` stages or unstages one, `a`/`A` all of them, `d` restores a file (after asking), `D` every file not staged, and `c` commits what's staged, with `ctrl-enter` to confirm. `enter` shows a file's diff on the right, and the diff follows as you move through the list.
+The Changes pane lists staged and unstaged files, each name followed by its folder. `space` stages or unstages one, `a`/`A` all of them, `d` restores a file (after asking), `D` every file not staged, and `c` commits what's staged, with `ctrl-enter` to confirm. With nothing staged, `c` commits every change, new files included, as `a` would stage them: the box's title says so, and they're only staged once you confirm, so `esc` leaves things as they were. `enter` shows a file's diff on the right, and the diff follows as you move through the list.
 
 Inside a file's diff, the same keys take one change at a time, the run of changed lines the active line is in, which `n`/`N` move between: `space` stages it from the file's unstaged diff, or unstages it from its staged diff, and `d` discards it from the unstaged diff, after asking. The rest of the file stays as it is.
 

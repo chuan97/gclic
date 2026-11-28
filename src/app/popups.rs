@@ -58,7 +58,7 @@ impl App {
                 if self.commit_draft.trim().is_empty() {
                     self.message = "The commit message is empty".to_string();
                 } else {
-                    match git::commit(&self.repo, &self.commit_draft) {
+                    match self.commit() {
                         Ok(()) => {
                             // What was staged is committed, which unstaging
                             // it now would only confuse.
@@ -81,6 +81,21 @@ impl App {
             _ => {}
         }
         self.modal = Modal::CommitBox;
+    }
+
+    /// Commits what's staged, or with nothing staged, every change, staged
+    /// first. Should the commit fail, as a hook can make it, the index goes
+    /// back to having nothing staged.
+    fn commit(&mut self) -> Result<()> {
+        if self.staging.commits_all().is_none() {
+            return git::commit(&self.repo, &self.commit_draft);
+        }
+        git::stage_all(&self.repo)?;
+        let committed = git::commit(&self.repo, &self.commit_draft);
+        if committed.is_err() {
+            let _ = git::unstage_all(&self.repo);
+        }
+        committed
     }
 
     pub(super) fn handle_picker_key(
@@ -401,14 +416,13 @@ impl App {
                     &[("ctrl-enter", "commit"), ("esc", "close, keeping it")],
                     None,
                 );
-                render_text_box(
-                    frame,
-                    area,
-                    " Commit message ",
-                    None,
-                    &self.commit_draft,
-                    hints,
-                );
+                // Says so when it takes every change, as nothing is staged.
+                let title = match self.staging.commits_all() {
+                    Some(1) => " Commit all changes: 1 file ".to_string(),
+                    Some(files) => format!(" Commit all changes: {files} files "),
+                    None => " Commit message ".to_string(),
+                };
+                render_text_box(frame, area, &title, None, &self.commit_draft, hints);
             }
             Modal::Error(error) => {
                 let body: Vec<Line> = error

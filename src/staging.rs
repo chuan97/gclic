@@ -76,6 +76,8 @@ impl StagingPanel {
         }
         if self.has_staged() {
             hints.push(("c", "commit"));
+        } else if self.commits_all().is_some() {
+            hints.push(("c", "commit all"));
         }
         hints
     }
@@ -202,6 +204,16 @@ impl StagingPanel {
         Ok(())
     }
 
+    /// With nothing staged and no conflicts, how many files a commit takes
+    /// in, staging every change first, as `a` does. None when it commits
+    /// what's staged, or there's nothing to commit.
+    pub fn commits_all(&self) -> Option<usize> {
+        let all = self.status.staged.is_empty()
+            && self.status.conflicted.is_empty()
+            && !self.status.unstaged.is_empty();
+        all.then_some(self.status.unstaged.len())
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
         let before = self.cursor.index;
         match key.code {
@@ -216,11 +228,15 @@ impl StagingPanel {
             KeyCode::Char('A') => return Action::Staging(Staging::UnstageAll),
             KeyCode::Char('d') => return self.ask_to_restore(),
             KeyCode::Char('D') => return self.ask_to_discard_all(),
+            // With nothing staged, c commits everything, as a would stage
+            // it, once the commit is confirmed.
             KeyCode::Char('c') => {
-                return if self.status.staged.is_empty() {
-                    Action::Message("Nothing staged to commit".to_string())
-                } else {
+                return if !self.status.staged.is_empty() || self.commits_all().is_some() {
                     Action::OpenCommitBox
+                } else if !self.status.conflicted.is_empty() {
+                    Action::Message("Resolve the conflicts, then stage them, to commit".to_string())
+                } else {
+                    Action::Message("Nothing to commit".to_string())
                 };
             }
             _ => {

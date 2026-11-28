@@ -50,7 +50,7 @@ const LEFT: &[Section] = &[
             ("a A", "stage all, unstage all"),
             ("d", "restore the file, or delete it if new"),
             ("D", "do that to every change not staged"),
-            ("c", "commit what's staged"),
+            ("c", "commit what's staged, or all"),
             ("u ctrl-r", "undo the last staging or discard, redo it"),
             ("enter", "show the diff"),
         ],
