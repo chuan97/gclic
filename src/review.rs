@@ -121,6 +121,28 @@ impl Comment {
         location(self.path(), &self.anchor)
     }
 
+    /// The comment on its own, ready to paste to whoever made the change:
+    /// where it is and in what, the line itself, and the comment.
+    pub fn text(&self) -> String {
+        format!("{} ({})\n{}", self.location(), self.heading, self.quoted())
+    }
+
+    /// The line it's on, indented, then the comment, quoted.
+    fn quoted(&self) -> String {
+        let mut text = String::new();
+        if let Some(anchor) = &self.anchor {
+            // A blank line stays blank, without trailing spaces.
+            text.push_str(format!("    {}", anchor.text).trim_end());
+            text.push('\n');
+        }
+        for line in self.body.trim_end().lines() {
+            // A bare > for an empty line, without a trailing space.
+            text.push_str(format!("> {line}").trim_end());
+            text.push('\n');
+        }
+        text
+    }
+
     /// Whether it's about this same line, or file, of this same diff.
     fn is_on(&self, place: &Place, path: &str, key: LineKey) -> bool {
         self.place == *place && self.path() == path && key_of(&self.anchor) == key
@@ -245,14 +267,7 @@ impl Review {
                 text.push_str(&format!("\n## {}\n", comment.heading));
             }
             text.push_str(&format!("\n{}\n", comment.location()));
-            if let Some(anchor) = &comment.anchor {
-                text.push_str(&format!("    {}\n", anchor.text.trim_end()));
-            }
-            for line in comment.body.trim_end().lines() {
-                // A bare > for an empty line, without a trailing space.
-                text.push_str(format!("> {line}").trim_end());
-                text.push('\n');
-            }
+            text.push_str(&comment.quoted());
         }
         text
     }
