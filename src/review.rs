@@ -258,13 +258,17 @@ impl Review {
     /// The comments as one review, for whoever made the changes: each under
     /// its place, with its file and line, the line itself, and the comment.
     pub fn text(&self) -> String {
-        let mut text = "Here's my review of your changes.\n".to_string();
+        // Without a preface, which is the reader's to write.
+        let mut text = String::new();
         let mut heading = None;
         for index in self.ordered() {
             let comment = &self.comments[index];
             if heading != Some(&comment.heading) {
                 heading = Some(&comment.heading);
-                text.push_str(&format!("\n## {}\n", comment.heading));
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&format!("## {}\n", comment.heading));
             }
             text.push_str(&format!("\n{}\n", comment.location()));
             text.push_str(&comment.quoted());
@@ -501,8 +505,7 @@ mod tests {
         review.set(on_file);
         assert_eq!(
             review.text(),
-            "Here's my review of your changes.\n\
-             \n## Uncommitted changes\n\
+            "## Uncommitted changes\n\
              \na.rs, removed line 12\n    check();\n> Keep this check.\n>\n> It guards the empty case.\n\
              \nb.rs\n> Split this file.\n\
              \nb.rs:2\n    use x;\n> Unused.\n\
