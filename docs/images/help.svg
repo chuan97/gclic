@@ -350,7 +350,9 @@
 <text x="49.2" y="454.6" fill="#f0c674" textLength="8.2" lengthAdjust="spacingAndGlyphs">c</text>
 <text x="147.6" y="454.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">commit</text>
 <text x="205.0" y="454.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">what's</text>
-<text x="262.4" y="454.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">staged</text>
+<text x="262.4" y="454.6" fill="#ffffff" textLength="57.4" lengthAdjust="spacingAndGlyphs">staged,</text>
+<text x="328.0" y="454.6" fill="#ffffff" textLength="16.4" lengthAdjust="spacingAndGlyphs">or</text>
+<text x="352.6" y="454.6" fill="#ffffff" textLength="24.6" lengthAdjust="spacingAndGlyphs">all</text>
 <line x1="971.7" y1="450.5" x2="971.7" y2="442.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="971.7" y1="450.5" x2="971.7" y2="459.0" stroke="#8abeb7" stroke-width="1.2"/>
 <line x1="979.9" y1="450.5" x2="979.9" y2="442.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="979.9" y1="450.5" x2="979.9" y2="459.0" stroke="#8abeb7" stroke-width="1.2"/>
 <line x1="4.1" y1="467.5" x2="4.1" y2="459.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="4.1" y1="467.5" x2="4.1" y2="476.0" stroke="#8abeb7" stroke-width="1.2"/>
