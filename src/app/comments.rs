@@ -73,16 +73,25 @@ impl App {
                     anchor,
                     draft,
                 } = comment;
+                // A comment saved goes to the clipboard too, with its line,
+                // to paste on its own, as to an agent or a teammate.
+                let mut copied = None;
                 if let Some(comment) = Comment::new(&self.repo, source, anchor, draft) {
+                    if !comment.body.trim().is_empty() {
+                        copied = Some(copy_to_clipboard(&comment.text()));
+                    }
                     self.review.set(comment);
                 }
-                self.message = match (had, self.review.len()) {
+                let saved = match (had, self.review.len()) {
                     (before, after) if after < before => "Comment removed".to_string(),
-                    (0, 1) => "Comment saved: tab goes to the Review tab, to copy it".to_string(),
-                    (before, after) if after > before => {
-                        format!("Comment saved: {after} in the review")
+                    (before, after) if after > before && after > 1 => {
+                        format!("Comment saved and copied: {after} in the review")
                     }
-                    _ => "Comment saved".to_string(),
+                    _ => "Comment saved and copied".to_string(),
+                };
+                self.message = match copied {
+                    Some(Err(error)) => format!("Comment saved, but not copied: {error}"),
+                    _ => saved,
                 };
                 self.after_review_change();
                 return;

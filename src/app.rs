@@ -972,7 +972,29 @@ fn refresh_every(idle: Duration) -> Duration {
 
 /// On Linux the copy may only last while gclic runs, as there the program
 /// that copied holds the clipboard. macOS and Windows keep it.
+/// Tests keep what they copy to themselves, rather than on the clipboard of
+/// whoever runs them.
 fn copy_to_clipboard(text: &str) -> Result<()> {
-    arboard::Clipboard::new()?.set_text(text)?;
-    Ok(())
+    #[cfg(test)]
+    {
+        COPIED.with(|copied| *copied.borrow_mut() = Some(text.to_string()));
+        Ok(())
+    }
+    #[cfg(not(test))]
+    {
+        arboard::Clipboard::new()?.set_text(text)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the test on this thread last copied.
+    static COPIED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What the test on this thread last copied, taking it.
+#[cfg(test)]
+fn take_copied() -> Option<String> {
+    COPIED.with(|copied| copied.borrow_mut().take())
 }

@@ -2040,3 +2040,53 @@ fn a_graph_search_takes_n_from_an_open_diff_until_esc_clears_it() {
     press(&mut app, KeyCode::Char('n'));
     assert_eq!(app.graph.selected_sha().map(str::to_string), selected);
 }
+
+#[test]
+fn a_saved_comment_is_copied_on_its_own_with_its_line_and_where_it_is() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.show_diff(last_commit_diff());
+    app.focus_preview();
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('c'));
+    type_text(&mut app, "Why?");
+    ctrl(&mut app, 's');
+    assert_eq!(app.message, "Comment saved and copied");
+    let copied = take_copied().expect("the comment was copied");
+    let anchor = app.review.get(0).unwrap().anchor.clone().unwrap();
+    // Where, in which commit, the line, then the comment.
+    let mut lines = copied.lines();
+    let first = lines.next().unwrap();
+    assert!(
+        first.starts_with("README.md:") && first.ends_with("(Changes from HEAD~1 to HEAD)"),
+        "{copied}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some(format!("    {}", anchor.text).trim_end())
+    );
+    assert_eq!(lines.next(), Some("> Why?"));
+    assert_eq!(lines.next(), None);
+
+    // A second, on the file, copies just that one.
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('C'));
+    type_text(&mut app, "Split it.");
+    ctrl(&mut app, 's');
+    assert_eq!(app.message, "Comment saved and copied: 2 in the review");
+    let copied = take_copied().unwrap();
+    assert!(
+        copied.starts_with("README.md (Changes from HEAD~1 to HEAD)") && !copied.contains("Why?"),
+        "{copied}"
+    );
+
+    // Emptied, it's removed, and nothing is copied.
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('C'));
+    for _ in 0.."Split it.".len() {
+        press(&mut app, KeyCode::Backspace);
+    }
+    ctrl(&mut app, 's');
+    assert_eq!(app.message, "Comment removed");
+    assert_eq!(take_copied(), None);
+}
