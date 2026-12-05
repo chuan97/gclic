@@ -231,7 +231,9 @@ fn starting_a_comparison_switches_to_its_tab() {
             .as_ref()
             .is_some_and(|c| c.refs() == "HEAD~1 → HEAD")
     );
-    // Closing it asks first, and esc cancels.
+    // The first esc closes the diff it opened with. Closing the comparison
+    // asks first, and esc cancels.
+    press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
     assert!(matches!(app.modal, Modal::Confirm(Confirm::CloseCompare)));
     press(&mut app, KeyCode::Esc);
@@ -1976,7 +1978,7 @@ fn the_ref_branch_and_repo_pickers_open_ready_to_type_and_the_stash_list_does_no
 }
 
 #[test]
-fn a_comparison_or_a_stash_opens_with_its_first_file_s_diff_and_esc_still_closes_it() {
+fn a_comparison_or_a_stash_opens_with_its_first_file_s_diff_and_esc_closes_the_diff_first() {
     let repo = TestRepo::with_history();
     let mut app = app_on(&repo);
     app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
@@ -1990,8 +1992,13 @@ fn a_comparison_or_a_stash_opens_with_its_first_file_s_diff_and_esc_still_closes
     // enter moves into it.
     press(&mut app, KeyCode::Enter);
     assert!(app.view.in_preview);
-    // esc comes back out, then asks to close the comparison.
+    // esc comes back out, then closes the diff, leaving the comparison,
+    // then asks to close the comparison.
     press(&mut app, KeyCode::Esc);
+    assert!(!app.view.in_preview && app.view.diff().is_some());
+    press(&mut app, KeyCode::Esc);
+    assert!(matches!(app.modal, Modal::None) && app.view.diff().is_none());
+    assert!(app.tab == Tab::Compare && app.compare.is_some());
     press(&mut app, KeyCode::Esc);
     assert!(matches!(app.modal, Modal::Confirm(Confirm::CloseCompare)));
     press(&mut app, KeyCode::Enter);
@@ -2001,7 +2008,9 @@ fn a_comparison_or_a_stash_opens_with_its_first_file_s_diff_and_esc_still_closes
     repo.git(&["stash", "-q"]);
     app.open_stash(git::stashes(&repo).unwrap().remove(0));
     assert!(app.view.diff().is_some());
-    // esc goes back to the stashes.
+    // esc closes the diff, then goes back to the stashes.
+    press(&mut app, KeyCode::Esc);
+    assert!(matches!(app.modal, Modal::None) && app.view.diff().is_none());
     press(&mut app, KeyCode::Esc);
     assert!(matches!(&app.modal, Modal::Picker(_, PickerUse::Stash(_))));
 }

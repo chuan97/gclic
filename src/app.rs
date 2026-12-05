@@ -711,9 +711,10 @@ impl App {
         // A graph search goes first, as it takes n and N from the diff.
         } else if self.view.focused(Pane::Graph) && self.graph.is_searching() {
             self.send_to_focused_panel(KeyEvent::from(KeyCode::Esc));
-        // A comparison's diff opens with it, so esc from its list closes the
-        // comparison, or goes back to the stashes, as it would without one.
-        } else if self.view.has_preview() && !self.view.focused(Pane::Compare) {
+        // A comparison's diff opens with it, but esc from its list still
+        // closes the diff first, as the status line says, and only then the
+        // comparison, after asking, or goes back to the stashes.
+        } else if self.view.has_preview() {
             self.close_preview();
         } else if self.view.pane == Pane::Compare && self.compare.is_none() {
             self.go_to_tab(Tab::Repo);
