@@ -11,6 +11,7 @@ mod popups;
 mod refresh;
 mod sidebar;
 mod status_line;
+mod sync;
 #[cfg(test)]
 mod tests;
 
@@ -27,7 +28,7 @@ use crate::compare::ComparePanel;
 use crate::details::DetailsPane;
 use crate::diff::{self, ColorCache, Colored, DiffPane, DiffView};
 use crate::editor::{self, Launch};
-use crate::git::{self, CommitDetails, DiffSource, Repo, Stash};
+use crate::git::{self, Branch, CommitDetails, DiffSource, Repo, Stash};
 use crate::graph::GraphPanel;
 use crate::help::HelpPopup;
 use crate::picker::{Outcome, Picker};
@@ -363,6 +364,9 @@ pub struct App {
     panes_width: Option<u16>,
     /// What `o` does, "open in nvim", naming the editor it opens.
     editor_hint: String,
+    /// `gp` or `gP`, with how many commits it would bring over, when there
+    /// are any. Kept here for the status line, which borrows its hints.
+    sync_hints: Vec<(&'static str, String)>,
     /// Where `:cd` looks for repos. It stays put as the repo changes, so the
     /// same repos are a few keys away.
     search_root: PathBuf,
@@ -397,6 +401,7 @@ impl App {
             asked_full: false,
             chose_full: false,
             panes_width: editor::panes_width(),
+            sync_hints: Vec::new(),
             editor_hint: match editor::parent_nvim() {
                 Some(_) => "open in nvim".to_string(),
                 None => format!("open in {}", editor::name(&editor::setting())),
@@ -636,6 +641,8 @@ impl App {
                     }
                     KeyCode::Char('c') => self.comment_on_line(),
                     KeyCode::Char('C') => self.comment_on_file(),
+                    KeyCode::Char('p') => self.pull(),
+                    KeyCode::Char('P') => self.push(),
                     _ => {}
                 }
             }

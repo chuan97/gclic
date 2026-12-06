@@ -53,6 +53,7 @@ impl App {
         if self.pending_g {
             let mut hints = vec![("gg", "top")];
             hints.extend(self.comment_hints());
+            hints.extend([("gp", "pull"), ("gP", "push")]);
             hints.push(("esc", "cancel"));
             frame.render_widget(Line::from(hint_spans(&hints)), area);
             return;
@@ -154,6 +155,11 @@ impl App {
         if self.focused_file().is_some() {
             hints.push(("o", self.editor_hint.as_str()));
         }
+        hints.extend(
+            self.sync_hints
+                .iter()
+                .map(|(key, action)| (*key, action.as_str())),
+        );
         if self.where_staging_is() && self.history.can_undo() {
             hints.push(("u", "undo"));
         }

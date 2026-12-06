@@ -2309,3 +2309,103 @@ fn comparing_with_the_working_tree_follows_what_s_edited() {
     press(&mut app, KeyCode::Char('r'));
     assert_eq!(app.message, "The working tree only goes on the right");
 }
+
+/// Presses g and then `key`, and waits for the git command it ran, if any.
+fn g_then(app: &mut App, key: char) {
+    press(app, KeyCode::Char('g'));
+    press(app, KeyCode::Char(key));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while app.running.is_some() && !app.take_command_result() {
+        assert!(Instant::now() < deadline, "the command never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A clone of a repo that moved on since, on a branch other than main, so
+/// that main can be pushed to.
+fn clone_behind() -> (TestRepo, TestRepo) {
+    let origin = TestRepo::with_history();
+    let repo = origin.clone_of();
+    origin.write("upstream.txt", "new\n");
+    origin.commit("Upstream");
+    origin.git(&["switch", "-q", "feature"]);
+    repo.git(&["fetch", "-q"]);
+    (origin, repo)
+}
+
+#[test]
+fn gp_fast_forwards_the_checked_out_branch_past_edits_it_doesn_t_touch() {
+    let (origin, repo) = clone_behind();
+    repo.write("README.md", "edited\n");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    app.update_sync_hints();
+    assert!(app.hints().contains(&("gp", "pull 1")), "{:?}", app.hints());
+    g_then(&mut app, 'p');
+    assert_eq!(repo.sha("main"), origin.sha("main"));
+    assert_eq!(repo.read("README.md").as_deref(), Some("edited\n"));
+}
+
+#[test]
+fn gp_refuses_what_isn_t_a_fast_forward_and_changes_nothing() {
+    let (_origin, repo) = clone_behind();
+    repo.write("local.txt", "mine\n");
+    let mine = repo.commit("Mine");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    app.update_sync_hints();
+    assert!(
+        !app.hints()
+            .iter()
+            .any(|(key, _)| key.starts_with("gp") || *key == "gP")
+    );
+    g_then(&mut app, 'p');
+    assert_eq!(repo.sha("main"), mine);
+    assert!(matches!(app.modal, Modal::Output(_)));
+}
+
+#[test]
+fn gp_on_another_branch_in_the_branches_pane_fast_forwards_it_where_it_is() {
+    let (origin, repo) = clone_behind();
+    repo.git(&["branch", "-q", "--track", "feature", "origin/feature"]);
+    origin.write("more.txt", "more\n");
+    let tip = origin.commit("More on feature");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Branches);
+    screen_at(&mut app, 120, 40);
+    for key in ['k'; 5].into_iter().chain(['j'; 5]) {
+        if app
+            .branches
+            .highlighted()
+            .is_some_and(|b| b.name == "feature")
+        {
+            break;
+        }
+        press(&mut app, KeyCode::Char(key));
+    }
+    assert_eq!(app.branches.highlighted().unwrap().name, "feature");
+    g_then(&mut app, 'p');
+    assert_eq!(repo.sha("feature"), tip);
+    assert_eq!(git::current_branch(&repo).as_deref(), Some("main"));
+}
+
+#[test]
+fn g_capital_p_pushes_naming_where_it_goes_and_sets_the_upstream_the_first_time() {
+    let (origin, repo) = clone_behind();
+    repo.git(&["pull", "-q"]);
+    repo.write("local.txt", "mine\n");
+    let mine = repo.commit("Mine");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    app.update_sync_hints();
+    assert!(app.hints().contains(&("gP", "push 1")), "{:?}", app.hints());
+    g_then(&mut app, 'P');
+    assert_eq!(origin.sha("main"), mine);
+    // A new branch goes to the only remote, which it then tracks.
+    repo.git(&["switch", "-q", "-c", "new"]);
+    let mut app = app_on(&repo);
+    g_then(&mut app, 'P');
+    assert_eq!(origin.sha("new"), mine);
+    let new = app.branches.current().unwrap();
+    assert_eq!(new.tracks, Some(("origin".to_string(), "new".to_string())));
+}

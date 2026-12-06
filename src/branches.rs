@@ -159,6 +159,16 @@ impl BranchesPanel {
         Ok(())
     }
 
+    /// The branch under the cursor.
+    pub fn highlighted(&self) -> Option<&Branch> {
+        self.find(self.picker.highlighted()?)
+    }
+
+    /// The checked-out branch. None on a detached HEAD.
+    pub fn current(&self) -> Option<&Branch> {
+        self.find(self.current.as_deref()?)
+    }
+
     /// Every branch, local and remote, as of the last refresh.
     pub fn list(&self) -> &[Branch] {
         &self.branches
@@ -525,6 +535,7 @@ mod tests {
             local_name: name.to_string(),
             is_remote: false,
             upstream: upstream.map(str::to_string),
+            tracks: None,
             ahead_behind: upstream.map(|_| (0, 0)),
             worktree: None,
         }
@@ -586,6 +597,7 @@ mod tests {
             local_name: name.split_once('/').unwrap().1.to_string(),
             is_remote: true,
             upstream: None,
+            tracks: None,
             ahead_behind: None,
             worktree: None,
         }

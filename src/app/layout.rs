@@ -5,6 +5,7 @@ use super::*;
 
 impl App {
     pub fn render(&mut self, frame: &mut Frame) {
+        self.update_sync_hints();
         // In Neovim's sidebar, the editor's own bar shows the repo's colour.
         let bar_shown = self.accent_bar && self.sidebar.is_none();
         let [bar, tabs, main, status] = Layout::vertical([
