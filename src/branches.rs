@@ -53,6 +53,9 @@ pub struct BranchesPanel {
     /// The search last looked up as a sha, and whether it was a commit, so
     /// that only a changed search runs git again.
     sha_search: Option<(String, bool)>,
+    /// How many times the branches were read, for tests.
+    #[cfg(test)]
+    pub reads: usize,
 }
 
 /// The remote branches belonging to a local one: those with its name, plus
@@ -93,6 +96,8 @@ impl BranchesPanel {
             drop_downs: Vec::new(),
             scroll: 0,
             sha_search: None,
+            #[cfg(test)]
+            reads: 0,
         }
     }
 
@@ -126,6 +131,10 @@ impl BranchesPanel {
     }
 
     pub fn refresh(&mut self) -> Result<()> {
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
         self.set_branches(git::branches(&self.repo)?);
         self.picker.set_items(listed_names(&self.branches));
         // The branches may have moved, so a searched sha is looked up again.
