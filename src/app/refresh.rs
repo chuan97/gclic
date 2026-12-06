@@ -4,13 +4,20 @@
 use super::*;
 
 impl App {
-    /// Reloads everything from git, after an action or on `r`. Runs here
-    /// rather than on the worker, so a change gclic made shows straight away.
+    /// Reloads everything from git, after an action. Runs here rather than
+    /// on the worker, so a change gclic made shows straight away.
     pub(super) fn refresh(&mut self) {
+        self.refresh_with(None);
+    }
+
+    /// `refresh`, taking the refs fingerprint and the status a poll has just
+    /// read, if it has, rather than reading them again.
+    fn refresh_with(&mut self, polled: Option<(String, git::Status)>) {
         self.generation += 1;
-        let result = self.reload_panels();
+        let before = self.refs_fingerprint.clone();
+        let result = self.reload_panels(polled);
         self.report(result);
-        self.sync_diff();
+        self.sync_diff(self.refs_fingerprint != before);
         self.sync_details();
         self.request_colors();
         self.last_refresh = Instant::now();
@@ -28,31 +35,42 @@ impl App {
     /// on: their keys work on commits and refs by name, which git looks up
     /// again as they run. The graph's first read is here, so it never starts
     /// out empty.
-    pub(super) fn reload_panels(&mut self) -> Result<()> {
+    ///
+    /// The Branches pane, like the graph, only changes when a ref moves, so
+    /// it's only read then. `polled` is the fingerprint and status a poll has
+    /// just read, which aren't read again.
+    pub(super) fn reload_panels(&mut self, polled: Option<(String, git::Status)>) -> Result<()> {
         let App {
             repo,
             branches,
             staging,
             graph,
+            refs_fingerprint: before,
             ..
         } = self;
+        let (fingerprint, status) = polled.unzip();
         let (fingerprint, results) = thread::scope(|scope| {
-            let graphed = scope.spawn(|| {
-                let fingerprint = git::refs_fingerprint(repo);
-                let result = if graph.has_read() {
+            let staged = scope.spawn(|| match status {
+                Some(status) => {
+                    staging.set_status(status);
                     Ok(())
-                } else {
-                    graph.read_now(&fingerprint)
-                };
-                (fingerprint, result)
+                }
+                None => staging.refresh(),
             });
-            let staged = scope.spawn(|| staging.refresh());
-            let listed = branches.refresh();
+            let fingerprint = fingerprint.unwrap_or_else(|| git::refs_fingerprint(repo));
+            let moved = fingerprint != *before;
+            let listed = scope.spawn(move || if moved { branches.refresh() } else { Ok(()) });
+            let graphed = if graph.has_read() {
+                Ok(())
+            } else {
+                graph.read_now(&fingerprint)
+            };
             let crashed = || Err(anyhow::anyhow!("A refresh crashed"));
-            let (fingerprint, graphed) = graphed
-                .join()
-                .unwrap_or_else(|_| (String::new(), crashed()));
-            let results = [listed, staged.join().unwrap_or_else(|_| crashed()), graphed];
+            let results = [
+                listed.join().unwrap_or_else(|_| crashed()),
+                staged.join().unwrap_or_else(|_| crashed()),
+                graphed,
+            ];
             (fingerprint, results)
         });
         self.refs_fingerprint = fingerprint;
@@ -115,7 +133,13 @@ impl App {
     /// Picks up what happened outside the app, such as git commands in another
     /// terminal. The worker does the reading, and `apply_poll` the rest.
     pub(super) fn poll_repo(&mut self) {
-        let diff = self.view.diff().map(DiffPane::view);
+        // A ref that moves makes the poll read everything again, so only a
+        // diff that changes without one, of the working tree, is read here.
+        let diff = self
+            .view
+            .diff()
+            .filter(|diff| may_change(&diff.source, false))
+            .map(DiffPane::view);
         self.worker.poll(self.generation, diff);
         self.last_refresh = Instant::now();
     }
@@ -201,7 +225,10 @@ impl App {
             return; // A refresh has run since, which read the repo more recently.
         }
         if fingerprint != self.refs_fingerprint {
-            self.refresh();
+            match status {
+                Ok(status) => self.refresh_with(Some((fingerprint, status))),
+                Err(_) => self.refresh(),
+            }
             return;
         }
         match status {
@@ -311,7 +338,8 @@ impl App {
 
     /// Brings an open diff up to date. While browsing Changes it follows the
     /// selection, because staging a file moves the selection to another one.
-    pub(super) fn sync_diff(&mut self) {
+    /// A diff that can't have changed is left as it is: see `may_change`.
+    pub(super) fn sync_diff(&mut self, moved: bool) {
         if self.view.diff().is_none() {
             return;
         }
@@ -324,7 +352,9 @@ impl App {
                 Some(source) => self.show_diff(source),
                 None => self.view.close_diff(),
             }
-        } else if let Some(diff) = self.view.diff_mut() {
+        } else if let Some(diff) = self.view.diff_mut()
+            && may_change(&diff.source, moved)
+        {
             let result = diff.reload(&self.repo);
             self.report(result);
         }
@@ -346,5 +376,16 @@ impl App {
                 Err(error) => self.message = error.to_string(),
             }
         }
+    }
+}
+
+/// Whether a diff may have changed since it was read, given whether a ref
+/// has `moved` since. The working tree's can change at any time. A commit's
+/// or a stash's never does, and a comparison's only when a ref moves.
+pub(super) fn may_change(source: &DiffSource, moved: bool) -> bool {
+    match source {
+        DiffSource::Commit { .. } | DiffSource::Stash { .. } => false,
+        DiffSource::Refs { .. } => moved,
+        _ => source.is_working_tree(),
     }
 }

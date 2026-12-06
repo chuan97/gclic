@@ -827,9 +827,17 @@ pub fn unpushed(repo: &Repo, refs: &[String]) -> Result<HashSet<String>> {
 /// fetches made outside the app without reloading the whole graph. HEAD names
 /// the checked-out branch, whose commit is among the refs, or a commit itself.
 /// The stash's log is in it too, as dropping any stash but the newest leaves
-/// every ref where it was.
+/// every ref where it was. So are what each branch tracks and the worktree
+/// it's checked out in, which the Branches pane shows, and which change
+/// without moving a ref. Reading those starts no walk of the history.
 pub fn refs_fingerprint(repo: &Repo) -> String {
-    let refs = try_run(repo, &["for-each-ref", "--format=%(objectname) %(refname)"]);
+    let refs = try_run(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname) %(upstream) %(worktreepath)",
+        ],
+    );
     let stashes = std::fs::read_to_string(repo.git_dir.join("logs/refs/stash"));
     format!(
         "{}\n{}\n{}",

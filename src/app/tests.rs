@@ -2205,3 +2205,62 @@ fn swapping_a_comparison_while_it_s_read_reads_it_the_new_way_round() {
     assert_eq!(counts, (2, 0));
     assert!(paths.contains(&"second.txt".to_string()), "{paths:?}");
 }
+
+#[test]
+fn the_branches_are_read_again_only_when_a_ref_or_what_one_tracks_changes() {
+    let origin = TestRepo::with_history();
+    let repo = origin.clone_of();
+    let mut app = app_on(&repo);
+    let reads = app.branches.reads;
+    repo.write("README.md", "edited\n");
+    app.refresh();
+    assert_eq!(app.branches.reads, reads, "an edit moves no ref");
+    repo.git(&["branch", "side"]);
+    app.refresh();
+    assert_eq!(app.branches.reads, reads + 1);
+    // Tracking a remote branch moves no ref, but the pane shows it.
+    repo.git(&["branch", "-q", "-u", "origin/main", "side"]);
+    app.refresh();
+    let side = app.branches.list().iter().find(|b| b.name == "side");
+    assert_eq!(
+        side.and_then(|b| b.upstream.as_deref()),
+        Some("origin/main")
+    );
+}
+
+#[test]
+fn a_poll_that_saw_a_ref_move_isn_t_read_again() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    // What the poll read, which the refresh takes as it is: a file git
+    // wouldn't list, as it isn't there.
+    let status = git::Status {
+        unstaged: vec![git::FileEntry {
+            status: '?',
+            path: "polled.txt".to_string(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    app.apply_poll(app.generation, "moved".to_string(), Ok(status), None);
+    assert_eq!(app.refs_fingerprint, "moved");
+    assert!(screen(&mut app).contains("polled.txt"));
+}
+
+#[test]
+fn only_a_diff_that_may_have_changed_is_read_again() {
+    use super::refresh::may_change;
+    let path = "a.rs".to_string();
+    let commit = DiffSource::Commit {
+        sha: "abc".to_string(),
+        path: path.clone(),
+    };
+    let refs = DiffSource::Refs {
+        a: "main".to_string(),
+        b: "feature".to_string(),
+        path: path.clone(),
+    };
+    assert!(may_change(&DiffSource::Unstaged(path.clone()), false));
+    assert!(!may_change(&commit, true));
+    assert!(!may_change(&refs, false) && may_change(&refs, true));
+}

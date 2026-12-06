@@ -1,5 +1,6 @@
 //! Fetching the remotes the branches track, every minute, in the background,
-//! so the Branches pane's ahead and behind counts stay current.
+//! so the Branches pane's ahead and behind counts stay current. Not while
+//! gclic is left alone, as when hidden in Neovim for hours.
 
 use crate::git::{self, Repo};
 use anyhow::Result;
@@ -10,6 +11,10 @@ use std::time::{Duration, Instant};
 
 /// How often the remotes the branches track are fetched in the background.
 const FETCH_EVERY: Duration = Duration::from_secs(60);
+
+/// After this long without a key in gclic or a file saved in Neovim, the
+/// fetches every minute wait. The next key or save fetches at once.
+const PAUSE_AFTER: Duration = Duration::from_secs(10 * 60);
 
 pub(super) struct Fetcher {
     /// Whether the remotes are fetched every minute. On unless `:autofetch off`.
@@ -62,11 +67,11 @@ impl Fetcher {
         self.last = Some(Ok(Instant::now()));
     }
 
-    /// Picks up a fetch that has ended, and starts the next when it's due. A
-    /// fetch that brought anything moves the remote refs, which the next poll
-    /// sees, refreshing everything. Whether one ended or started, which
-    /// changes the note.
-    pub(super) fn keep_fetching(&mut self) -> bool {
+    /// Picks up a fetch that has ended, and starts the next when it's due,
+    /// unless the user has been `idle` for a while. A fetch that brought
+    /// anything moves the remote refs, which the next poll sees, refreshing
+    /// everything. Whether one ended or started, which changes the note.
+    pub(super) fn keep_fetching(&mut self, idle: Duration) -> bool {
         let before = self.running.is_some();
         if let Some(running) = &self.running {
             match running.try_recv() {
@@ -89,7 +94,7 @@ impl Fetcher {
             .started
             .is_none_or(|started| started.elapsed() >= FETCH_EVERY);
         let ended = before && self.running.is_none();
-        if self.auto && self.running.is_none() && due {
+        if self.auto && self.running.is_none() && due && idle < PAUSE_AFTER {
             self.start();
             return true;
         }
@@ -137,7 +142,7 @@ mod tests {
     fn finish(fetcher: &mut Fetcher) {
         while fetcher.is_fetching() {
             thread::sleep(Duration::from_millis(1));
-            fetcher.keep_fetching();
+            fetcher.keep_fetching(Duration::ZERO);
         }
     }
 
@@ -156,17 +161,17 @@ mod tests {
     fn it_fetches_at_once_then_says_how_it_went() {
         let mut fetcher = fake(|| Ok(()));
         assert_eq!(fetcher.note(false), None);
-        fetcher.keep_fetching();
+        fetcher.keep_fetching(Duration::ZERO);
         assert!(fetcher.is_fetching());
         assert_eq!(fetcher.note(false).as_deref(), Some("fetching…"));
         finish(&mut fetcher);
         assert_eq!(fetcher.note(false).as_deref(), Some("fetched just now"));
         // The next waits a minute.
-        fetcher.keep_fetching();
+        fetcher.keep_fetching(Duration::ZERO);
         assert!(!fetcher.is_fetching());
 
         let mut failing = fake(|| Err(anyhow::anyhow!("no network")));
-        failing.keep_fetching();
+        failing.keep_fetching(Duration::ZERO);
         finish(&mut failing);
         assert_eq!(failing.note(false).as_deref(), Some("fetch failed"));
     }
@@ -175,7 +180,7 @@ mod tests {
     fn autofetch_off_stops_the_fetches_every_minute() {
         let mut fetcher = fake(|| Ok(()));
         fetcher.auto = false;
-        fetcher.keep_fetching();
+        fetcher.keep_fetching(Duration::ZERO);
         assert!(!fetcher.is_fetching());
         // The user's :git fetch still says it fetched.
         assert_eq!(fetcher.note(true).as_deref(), Some("fetching…"));
@@ -184,12 +189,22 @@ mod tests {
     }
 
     #[test]
+    fn left_alone_it_waits_then_fetches_at_once_when_the_user_is_back() {
+        let mut fetcher = fake(|| Ok(()));
+        fetcher.keep_fetching(PAUSE_AFTER);
+        assert!(!fetcher.is_fetching());
+        fetcher.keep_fetching(Duration::ZERO);
+        assert!(fetcher.is_fetching());
+        finish(&mut fetcher);
+    }
+
+    #[test]
     fn only_the_first_fetch_every_minute_says_it_is_fetching() {
         let mut fetcher = fake(|| Ok(()));
-        fetcher.keep_fetching();
+        fetcher.keep_fetching(Duration::ZERO);
         finish(&mut fetcher);
         fetcher.started = None;
-        fetcher.keep_fetching();
+        fetcher.keep_fetching(Duration::ZERO);
         assert!(fetcher.is_fetching());
         assert_eq!(fetcher.note(false).as_deref(), Some("fetched just now"));
         finish(&mut fetcher);

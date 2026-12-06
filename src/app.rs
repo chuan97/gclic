@@ -441,11 +441,14 @@ impl App {
         let mut changed = true;
         let mut fetch_note = None;
         let mut last_key = Instant::now();
+        // A key, or a file saved in Neovim: the user is at work, in gclic or
+        // beside it, which keeps the remotes being fetched.
+        let mut last_active = Instant::now();
         let mut followed = Instant::now();
         while !self.should_quit {
             changed |= self.take_worker_results();
             changed |= self.take_command_result();
-            changed |= self.fetcher.keep_fetching();
+            changed |= self.fetcher.keep_fetching(last_active.elapsed());
             self.branches.search_sha();
             let note = self.fetch_note();
             changed |= note != fetch_note;
@@ -460,6 +463,7 @@ impl App {
                 self.handle_waiting_keys(terminal)?;
                 changed = true;
                 last_key = Instant::now();
+                last_active = last_key;
                 // Back after a while away: what changed meanwhile shows now.
                 if was_idle {
                     self.poll_repo();
@@ -469,6 +473,7 @@ impl App {
                 changed |= self.follow_neovim();
                 if self.saved_in_neovim() {
                     self.poll_repo();
+                    last_active = Instant::now();
                 }
                 followed = Instant::now();
             }
