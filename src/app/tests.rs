@@ -2276,3 +2276,36 @@ fn the_changes_pane_shows_what_each_file_adds_and_removes() {
     assert!(row("README.md").contains("+1"), "{shown}");
     assert!(row("new.txt").contains("+2"), "{shown}");
 }
+
+#[test]
+fn comparing_with_the_working_tree_follows_what_s_edited() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    // The second picker offers the working tree first.
+    app.open_compare_picker();
+    type_text(&mut app, "feature");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    let compare = app.compare.as_ref().unwrap();
+    assert_eq!(compare.refs(), "feature → working tree");
+    // Against HEAD, main, which feature has one commit ahead of.
+    let ((only_from, only_to), paths) = compare.counts_and_paths();
+    assert_eq!(
+        (
+            only_from,
+            only_to,
+            paths.contains(&"feature.txt".to_string())
+        ),
+        (1, 0, true)
+    );
+    // An edit the poll sees reads it again.
+    repo.write("edited.txt", "new\n");
+    let status = git::status(&repo);
+    app.apply_poll(app.generation, app.refs_fingerprint.clone(), status, None);
+    settle(&mut app);
+    let (_, paths) = app.compare.as_ref().unwrap().counts_and_paths();
+    assert!(paths.contains(&"edited.txt".to_string()), "{paths:?}");
+    // It only goes one way.
+    press(&mut app, KeyCode::Char('r'));
+    assert_eq!(app.message, "The working tree only goes on the right");
+}

@@ -53,12 +53,13 @@ pub struct Loaded {
 }
 
 /// Reads how `to` differs from `from`, in three separate git calls, so they
-/// run at once.
+/// run at once. The working tree's commits are HEAD's, which it sits on.
 pub fn load(repo: &Repo, from: &str, to: &str) -> Result<Loaded> {
+    let commit = if to == git::WORKING_TREE { "HEAD" } else { to };
     let (counts, merge_base, files) = thread::scope(|scope| {
-        let base = scope.spawn(|| git::merge_base(repo, from, to));
+        let base = scope.spawn(|| git::merge_base(repo, from, commit));
         let files = scope.spawn(|| git::changed_files(repo, from, to));
-        let counts = git::ahead_behind(repo, from, to);
+        let counts = git::ahead_behind(repo, from, commit);
         let crashed = || Err(anyhow::anyhow!("git crashed"));
         (
             counts,
@@ -123,6 +124,12 @@ impl ComparePanel {
         self.pending.is_some()
     }
 
+    /// Whether it compares with the working tree, which changes as files are
+    /// edited, rather than only when a ref moves.
+    pub fn tracks_working_tree(&self) -> bool {
+        matches!(&self.subject, Subject::Refs { to, .. } if to == git::WORKING_TREE)
+    }
+
     /// Forgets the read under way, as when the worker had to be restarted,
     /// so the next refresh asks for one again.
     pub fn ask_again(&mut self) {
@@ -143,7 +150,8 @@ impl ComparePanel {
         let Subject::Refs { from, to, .. } = &self.subject else {
             return None;
         };
-        if self.asked_at.as_deref() == Some(fingerprint) {
+        // The working tree changes without a ref moving, so after any action.
+        if self.asked_at.as_deref() == Some(fingerprint) && to != git::WORKING_TREE {
             return None;
         }
         self.asked_at = Some(fingerprint.to_string());
@@ -203,6 +211,9 @@ impl ComparePanel {
         else {
             return Action::Message("A stash only goes one way".to_string());
         };
+        if to == git::WORKING_TREE {
+            return Action::Message("The working tree only goes on the right".to_string());
+        }
         std::mem::swap(from, to);
         std::mem::swap(only_from, only_to);
         self.files.swap_refs();

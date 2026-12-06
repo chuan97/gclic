@@ -701,6 +701,10 @@ pub fn commit(repo: &Repo, message: &str) -> Result<()> {
 
 // ------------------------------------------------------------------ diffs
 
+/// The working tree, as the side of a comparison it can be: the one compared
+/// to. A ref's name can't hold a space, so no ref is ever taken for it.
+pub const WORKING_TREE: &str = "working tree";
+
 /// The diff of the whole file, or just the changes.
 pub fn diff(repo: &Repo, source: &DiffSource, whole: bool) -> Result<String> {
     const EXT: &str = "--no-ext-diff";
@@ -744,6 +748,14 @@ pub fn diff(repo: &Repo, source: &DiffSource, whole: bool) -> Result<String> {
                 path,
             ],
         ),
+        DiffSource::Refs { a, b, path } if b == WORKING_TREE => {
+            let text = run(repo, &["diff", EXT, COLOR, context, a, "--", path])?;
+            // Git has nothing to say of a file it doesn't track, which is new.
+            if text.is_empty() && !is_tracked(repo, path) && repo.file(path).exists() {
+                return diff(repo, &DiffSource::Untracked(path.clone()), whole);
+            }
+            Ok(text)
+        }
         DiffSource::Refs { a, b, path } => {
             run(repo, &["diff", EXT, COLOR, context, a, b, "--", path])
         }
@@ -787,6 +799,9 @@ pub fn file_versions(repo: &Repo, source: &DiffSource) -> (Option<String>, Optio
         // The diff is against the first parent, which `^` names.
         DiffSource::Commit { sha, .. } => {
             (Version::At(format!("{sha}^")), Version::At(sha.clone()))
+        }
+        DiffSource::Refs { a, b, .. } if b == WORKING_TREE => {
+            (Version::At(a.clone()), Version::OnDisk)
         }
         DiffSource::Refs { a, b, .. } => (Version::At(a.clone()), Version::At(b.clone())),
         DiffSource::Stash { sha, untracked, .. } => {
@@ -1362,8 +1377,37 @@ pub fn merge_base(repo: &Repo, a: &str, b: &str) -> Option<String> {
     try_run(repo, &["merge-base", a, b])
 }
 
+/// The files that differ from `a` to `b`. To the working tree, its new
+/// files are among them, as they would be once added.
 pub fn changed_files(repo: &Repo, a: &str, b: &str) -> Result<Vec<FileEntry>> {
-    files_with_lines(repo, &["diff", "--no-renames", "-z", a, b, "--"])
+    if b != WORKING_TREE {
+        return files_with_lines(repo, &["diff", "--no-renames", "-z", a, b, "--"]);
+    }
+    let (tracked, untracked) = thread::scope(|scope| {
+        let untracked =
+            scope.spawn(|| run(repo, &["ls-files", "--others", "--exclude-standard", "-z"]));
+        let tracked = files_with_lines(repo, &["diff", "--no-renames", "-z", a, "--"]);
+        (tracked, untracked.join())
+    });
+    let mut files = tracked?;
+    let new = untracked.unwrap_or_else(|_| Err(anyhow!("git crashed")))?;
+    let mut new: Vec<FileEntry> = new
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(|path| FileEntry {
+            status: '?',
+            path: path.to_string(),
+            ..Default::default()
+        })
+        .collect();
+    count_untracked(repo, &mut new);
+    files.extend(new);
+    Ok(files)
+}
+
+/// Whether git tracks the file: it's in the index.
+fn is_tracked(repo: &Repo, path: &str) -> bool {
+    try_run(repo, &["ls-files", "--", path]).is_some_and(|listed| !listed.is_empty())
 }
 
 #[cfg(test)]

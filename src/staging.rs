@@ -171,6 +171,11 @@ impl StagingPanel {
     /// is still there. If not (it was just staged, say) the selection stays at
     /// the same position in its section, so pressing the stage key repeatedly
     /// walks down the list.
+    /// The files changed, as last read.
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
     pub fn set_status(&mut self, status: Status) {
         // Reading a few file names, so cheap enough for every refresh.
         self.operation = git::operation_in_progress(&self.repo);

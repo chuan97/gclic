@@ -186,6 +186,11 @@ impl App {
                 }
                 self.open_compare_b_picker(git::display_ref(&self.repo, &first));
             }
+            PickerUse::CompareB { a }
+                if picked.first().map(String::as_str) == Some(git::WORKING_TREE) =>
+            {
+                self.start_compare(a, git::WORKING_TREE.to_string());
+            }
             PickerUse::CompareB { a } => {
                 if git::resolve(&self.repo, &first).is_none() {
                     self.modal = Modal::Error(format!("Unknown ref: {first}"));
@@ -202,6 +207,8 @@ impl App {
             Ok(mut items) => {
                 // Comparing a ref with itself shows nothing.
                 items.retain(|item| item.split_whitespace().next() != Some(a.as_str()));
+                // Only to: the working tree, with its uncommitted changes.
+                items.insert(0, git::WORKING_TREE.to_string());
                 let title = format!("Compare from {a}: to");
                 let picker = Picker::with_free_text(&title, items)
                     .with_hints(&COMPARE_PICKER_KEYS)
