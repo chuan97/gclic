@@ -72,7 +72,7 @@ In the Changes pane and inside a file's diff, `u` undoes the last staging, unsta
 
 ## Branch graph
 
-The graph shows the checked-out branch and its upstream by default, or any branches you pick with `b`. Commits not yet pushed are hollow. `enter` opens a commit's files, with the lines each adds and removes, and the commit's total after its message, `space` shows its details on the right, `y` copies its sha, and `n`/`N` jump between commits. `i` searches the commits loaded, by the start of a sha, words in their titles, or their author: the cursor jumps to the first match as you type, every match stands out, `n`/`N` go between them, and `esc` clears the search.
+The graph shows the checked-out branch and its upstream by default, or any branches you pick with `b`. Commits not yet pushed are hollow. `enter` opens a commit's files, with the lines each adds and removes, and the commit's total after its message, `space` shows its details on the right, `y` copies its sha, and `n`/`N` jump between commits. It reads the last 500 commits, and more as you near the end of them, in the background, so you can scroll back through the whole history. `i` searches the commits read, by the start of a sha, words in their titles, or their author: the cursor jumps to the first match as you type, every match stands out, `n`/`N` go between them, `n` past the last one reads more history to look on in, and `esc` clears the search.
 
 ![The graph with a commit's files open and its details on the right](docs/images/graph.svg)
 

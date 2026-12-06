@@ -20,41 +20,96 @@ impl App {
     /// along with the refs fingerprint: each is a few git calls, and most of
     /// their time is waiting for git. The graph's colours wait for the branch
     /// list, which the Branches pane fetches.
+    ///
+    /// The Changes and Branches panes are read here, so the next key acts on
+    /// what they show now. The graph and a comparison only change when a ref
+    /// moves, and are then read on the worker, as they can take a while on a
+    /// long history. Meanwhile they show what they did, which is safe to act
+    /// on: their keys work on commits and refs by name, which git looks up
+    /// again as they run. The graph's first read is here, so it never starts
+    /// out empty.
     pub(super) fn reload_panels(&mut self) -> Result<()> {
         let App {
             repo,
             branches,
             staging,
             graph,
-            compare,
             ..
         } = self;
         let (fingerprint, results) = thread::scope(|scope| {
-            // The graph reads its commits only if a ref has moved, which the
-            // fingerprint, a single quick git call, tells first.
             let graphed = scope.spawn(|| {
                 let fingerprint = git::refs_fingerprint(repo);
-                let result = graph.refresh_if_moved(&fingerprint);
+                let result = if graph.has_read() {
+                    Ok(())
+                } else {
+                    graph.read_now(&fingerprint)
+                };
                 (fingerprint, result)
             });
             let staged = scope.spawn(|| staging.refresh());
-            let compared = scope.spawn(|| compare.as_mut().map_or(Ok(()), |c| c.refresh()));
             let listed = branches.refresh();
             let crashed = || Err(anyhow::anyhow!("A refresh crashed"));
             let (fingerprint, graphed) = graphed
                 .join()
                 .unwrap_or_else(|_| (String::new(), crashed()));
-            let results = [
-                listed,
-                staged.join().unwrap_or_else(|_| crashed()),
-                graphed,
-                compared.join().unwrap_or_else(|_| crashed()),
-            ];
+            let results = [listed, staged.join().unwrap_or_else(|_| crashed()), graphed];
             (fingerprint, results)
         });
         self.refs_fingerprint = fingerprint;
         self.graph.color_by(self.branches.list());
+        self.ask_for_reads();
         results.into_iter().collect()
+    }
+
+    /// Asks the worker to read the graph and the comparison again, those a
+    /// ref has moved for since they were last asked for.
+    pub(super) fn ask_for_reads(&mut self) {
+        self.reads += 1;
+        if let Some(request) = self.graph.ask_if_moved(&self.refs_fingerprint, self.reads) {
+            self.worker.read_graph(self.reads, request);
+        }
+        self.reads += 1;
+        if let Some(compare) = &mut self.compare
+            && let Some((from, to)) = compare.ask_if_moved(&self.refs_fingerprint, self.reads)
+        {
+            self.worker.read_compare(self.reads, from, to);
+        }
+    }
+
+    /// Asks the worker for more of the graph's commits, if the cursor is
+    /// nearing the last one read.
+    pub(super) fn ask_for_more_commits(&mut self) {
+        self.reads += 1;
+        if let Some(request) = self.graph.ask_for_more(self.reads) {
+            self.worker.read_graph(self.reads, request);
+        }
+    }
+
+    /// Takes in the graph's commits, read on the worker.
+    fn take_graph(&mut self, id: u64, loaded: Result<crate::graph::Loaded>) {
+        match self.graph.take(id, loaded) {
+            Ok(true) => {
+                self.graph.color_by(self.branches.list());
+                self.sync_details();
+                // Still near the end, as after G, it reads on.
+                self.ask_for_more_commits();
+                self.request_colors();
+            }
+            Ok(false) => {}
+            Err(error) => self.message = error.to_string(),
+        }
+    }
+
+    /// Takes in a comparison, read on the worker.
+    fn take_compare(&mut self, id: u64, loaded: Result<crate::compare::Loaded>) {
+        let Some(compare) = &mut self.compare else {
+            return;
+        };
+        match compare.take(id, loaded) {
+            Ok(true) => self.request_colors(),
+            Ok(false) => {}
+            Err(error) => self.message = error.to_string(),
+        }
     }
 
     /// Picks up what happened outside the app, such as git commands in another
@@ -110,6 +165,8 @@ impl App {
                 } => {
                     self.apply_poll(generation, fingerprint, status, diff);
                 }
+                Done::Graph { id, loaded } => self.take_graph(id, loaded),
+                Done::Compare { id, loaded } => self.take_compare(id, loaded),
                 Done::Size { sha, size } => self.apply_size(&sha, size),
                 Done::Highlight {
                     view,
@@ -121,6 +178,12 @@ impl App {
         if !alive {
             self.worker = Worker::start(&self.repo);
             self.message = "The background worker stopped, so it was restarted".to_string();
+            // Reads it was asked for are lost with it.
+            self.graph.ask_again();
+            if let Some(compare) = &mut self.compare {
+                compare.ask_again();
+            }
+            self.ask_for_reads();
         }
         any
     }
