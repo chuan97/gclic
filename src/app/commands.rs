@@ -350,13 +350,6 @@ impl App {
     /// `:git …`: runs in the background, without a terminal, and shows what
     /// it printed when it ends. One at a time, as git commands often lock.
     pub(super) fn run_git(&mut self, args: &str) {
-        if let Some(running) = &self.running {
-            self.message = format!(
-                "{} is still running: wait, or stop it with ctrl-c",
-                running.label
-            );
-            return;
-        }
         let args = match crate::args::split_args(args) {
             Ok(args) if args.is_empty() => {
                 self.message = "Type a git command after :git, as in :git fetch".to_string();
@@ -368,6 +361,18 @@ impl App {
                 return;
             }
         };
+        self.start_git(args);
+    }
+
+    /// Runs git with these arguments in the background, as `:git` does.
+    pub(super) fn start_git(&mut self, args: Vec<String>) {
+        if let Some(running) = &self.running {
+            self.message = format!(
+                "{} is still running: wait, or stop it with ctrl-c",
+                running.label
+            );
+            return;
+        }
         let label = format!("git {}", args.join(" "));
         match Running::start(label, git::user_command(&self.repo, &args)) {
             Ok(running) => self.running = Some(running),

@@ -123,6 +123,10 @@ pub struct Branch {
     pub is_remote: bool,
     /// The remote branch this one tracks, for a local branch that has one.
     pub upstream: Option<String>,
+    /// The same, as the remote and the branch's name on it, `("origin",
+    /// "main")`, which pushing and pulling take. A remote's name may hold a
+    /// slash, so this can't be had by splitting `upstream`.
+    pub tracks: Option<(String, String)>,
     /// How many commits it's ahead of and behind its upstream. None without
     /// one, or if the upstream was deleted on the remote.
     pub ahead_behind: Option<(usize, usize)>,
@@ -340,6 +344,12 @@ pub fn tracked_remotes(repo: &Repo) -> Vec<String> {
         ],
     );
     parse_tracked_remotes(&text.unwrap_or_default())
+}
+
+/// Every remote, by name.
+pub fn remotes(repo: &Repo) -> Vec<String> {
+    let text = try_run(repo, &["remote"]).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
 }
 
 /// A branch with no upstream has an empty line, and one tracking a local
@@ -1255,7 +1265,7 @@ pub fn branches(repo: &Repo) -> Result<Vec<Branch>> {
         repo,
         &[
             "for-each-ref",
-            "--format=%(refname)%00%(refname:short)%00%(refname:lstrip=3)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(worktreepath)",
+            "--format=%(refname)%00%(refname:short)%00%(refname:lstrip=3)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(worktreepath)%00%(upstream:remotename)%00%(upstream:remoteref)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -1267,7 +1277,17 @@ fn parse_branches(text: &str) -> Vec<Branch> {
     let mut branches = Vec::new();
     for line in text.lines() {
         let fields: Vec<&str> = line.split('\0').collect();
-        let [full, short, without_remote, upstream, track, worktree] = fields[..] else {
+        let [
+            full,
+            short,
+            without_remote,
+            upstream,
+            track,
+            worktree,
+            remote,
+            remote_ref,
+        ] = fields[..]
+        else {
             continue;
         };
         if full.starts_with("refs/remotes/") {
@@ -1278,6 +1298,7 @@ fn parse_branches(text: &str) -> Vec<Branch> {
                     local_name: without_remote.to_string(),
                     is_remote: true,
                     upstream: None,
+                    tracks: None,
                     ahead_behind: None,
                     worktree: None,
                 });
@@ -1288,6 +1309,10 @@ fn parse_branches(text: &str) -> Vec<Branch> {
                 local_name: short.to_string(),
                 is_remote: false,
                 upstream: (!upstream.is_empty()).then(|| upstream.to_string()),
+                tracks: (!remote.is_empty()).then(|| {
+                    let on_remote = remote_ref.strip_prefix("refs/heads/").unwrap_or(remote_ref);
+                    (remote.to_string(), on_remote.to_string())
+                }),
                 ahead_behind: if upstream.is_empty() {
                     None
                 } else {
@@ -1552,15 +1577,18 @@ mod tests {
 
     #[test]
     fn branches_skip_remote_head_and_strip_the_remote() {
-        let text = "refs/heads/main\0main\0\0origin/main\0ahead 2\0/repos/main\n\
-                    refs/remotes/origin/HEAD\0origin\0HEAD\0\0\0\n\
-                    refs/remotes/origin/a/b\0origin/a/b\0a/b\0\0\0\n";
+        let text = "refs/heads/main\0main\0\0origin/main\0ahead 2\0/repos/main\0my/remote\0refs/heads/trunk\n\
+                    refs/remotes/origin/HEAD\0origin\0HEAD\0\0\0\0\0\n\
+                    refs/remotes/origin/a/b\0origin/a/b\0a/b\0\0\0\0\0\n";
         let branches = parse_branches(text);
         assert_eq!(branches.len(), 2);
         assert_eq!(branches[0].local_name, "main");
         assert_eq!(branches[1].name, "origin/a/b");
         assert_eq!(branches[1].local_name, "a/b");
         assert_eq!(branches[0].upstream.as_deref(), Some("origin/main"));
+        // A remote's name can hold a slash, and its branch's can differ.
+        let tracks = Some(("my/remote".to_string(), "trunk".to_string()));
+        assert_eq!(branches[0].tracks, tracks);
         assert_eq!(branches[0].ahead_behind, Some((2, 0)));
         assert_eq!(branches[1].ahead_behind, None);
         assert_eq!(branches[0].worktree.as_deref(), Some("/repos/main"));
