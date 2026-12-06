@@ -260,6 +260,31 @@ impl FileList {
         }
     }
 
+    /// A folder's row: its name, and folded, what the files in it add and
+    /// remove together, as their rows would say. Open, the files say it.
+    fn folder_line(&self, name: &str, path: &str, depth: usize, width: usize) -> Line<'static> {
+        let dim = Style::default().fg(ui::DIM);
+        let folded = self.collapsed.contains(path);
+        let arrow = if folded { '▶' } else { '▼' };
+        let indent = "  ".repeat(depth);
+        let line = Line::from(vec![
+            Span::styled(format!(" {indent}{arrow} "), dim),
+            Span::styled(format!("{name}/"), dim),
+        ]);
+        if !folded {
+            return line;
+        }
+        let inside = format!("{path}/");
+        let lines = ui::total_lines(
+            self.files
+                .iter()
+                .filter(|file| file.path.starts_with(&inside))
+                .map(|file| file.lines),
+        );
+        // Most of the name gives way to the counts, as in a file's row.
+        ui::fit(ui::with_line_counts(line, lines), &[(1, NAME_KEPT)], width)
+    }
+
     pub fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
         if self.files.is_empty() {
             let note = Line::styled("No files changed", Style::default().fg(ui::DIM));
@@ -277,19 +302,11 @@ impl FileList {
             .map(|(row_number, row)| {
                 let selected = row_number == self.cursor.index;
                 match row {
-                    TreeRow::Folder { name, path, depth } => {
-                        let arrow = if self.collapsed.contains(path) {
-                            '▶'
-                        } else {
-                            '▼'
-                        };
-                        let indent = "  ".repeat(*depth);
-                        let line = Line::styled(
-                            format!(" {indent}{arrow} {name}/"),
-                            Style::default().fg(ui::DIM),
-                        );
-                        ui::selected(line, selected, focused)
-                    }
+                    TreeRow::Folder { name, path, depth } => ui::selected(
+                        self.folder_line(name, path, *depth, width),
+                        selected,
+                        focused,
+                    ),
                     TreeRow::File { index, depth } => {
                         let file = &self.files[*index];
                         let indent = "  ".repeat(*depth);
@@ -552,6 +569,42 @@ mod tests {
 
     fn list(paths: &[&str]) -> FileList {
         FileList::new("a".to_string(), "b".to_string(), files(paths))
+    }
+
+    #[test]
+    fn a_folded_folder_shows_what_its_files_add_and_remove() {
+        let mut entries = files(&["src/a.rs", "src/ui/b.rs", "src/ui/c.png", "z.md"]);
+        for (entry, lines) in entries.iter_mut().zip([
+            Lines::Counted {
+                added: 3,
+                removed: 1,
+            },
+            Lines::Counted {
+                added: 10,
+                removed: 0,
+            },
+            Lines::Binary,
+            Lines::Counted {
+                added: 100,
+                removed: 100,
+            },
+        ]) {
+            entry.lines = lines;
+        }
+        let mut list = FileList::new("a".to_string(), "b".to_string(), entries);
+        // Open, the files say it, and the folder doesn't.
+        assert_eq!(text(&list.folder_line("src", "src", 0, 80)), " ▼ src/");
+        list.toggle("src".to_string());
+        assert_eq!(
+            text(&list.folder_line("src", "src", 0, 80)),
+            " ▶ src/  +13 −1"
+        );
+        // Inside, a folded folder counts only its own files.
+        list.toggle("src/ui".to_string());
+        assert_eq!(
+            text(&list.folder_line("ui", "src/ui", 1, 80)),
+            "   ▶ ui/  +10"
+        );
     }
 
     #[test]
