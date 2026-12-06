@@ -28,6 +28,9 @@ struct RemoteRow {
 struct RowInfo {
     is_remote: bool,
     ahead_behind: Option<(usize, usize)>,
+    /// Whether its upstream was deleted on the remote, as a fetch that
+    /// prunes finds out.
+    gone: bool,
     /// How many remote branches belong to it, for a local branch.
     remotes: usize,
     /// The other worktree it's checked out in, if any.
@@ -187,6 +190,7 @@ impl BranchesPanel {
         RowInfo {
             is_remote: branch.is_remote,
             ahead_behind: branch.ahead_behind,
+            gone: branch.upstream.is_some() && branch.ahead_behind.is_none(),
             remotes: if branch.is_remote {
                 0
             } else {
@@ -466,6 +470,9 @@ impl BranchesPanel {
                 ));
             }
         }
+        if row.is_some_and(|row| row.gone) {
+            spans.push(Span::styled("  gone", Style::default().fg(ui::DIM)));
+        }
         let count = row.map_or(0, |row| row.remotes);
         if count > 0 {
             let noun = if count == 1 { "remote" } else { "remotes" };
@@ -575,6 +582,16 @@ mod tests {
         assert_eq!(line((0, 3)), "* main  ↓3");
         // In sync, nothing is added.
         assert_eq!(line((0, 0)), "* main");
+    }
+
+    #[test]
+    fn a_branch_whose_upstream_was_deleted_says_it_s_gone() {
+        let mut panel = panel_on(&["main"], "main", "main");
+        panel.set_branches(vec![Branch {
+            ahead_behind: None,
+            ..local("main", Some("origin/main"))
+        }]);
+        assert_eq!(line_text(&panel, "main"), "* main  gone");
     }
 
     #[test]
