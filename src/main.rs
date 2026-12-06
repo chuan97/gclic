@@ -3,6 +3,7 @@ mod ansi;
 mod app;
 mod args;
 mod branches;
+mod command_log;
 mod compare;
 mod details;
 mod diff;

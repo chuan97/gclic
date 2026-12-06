@@ -283,6 +283,14 @@ pub struct Scroll {
 }
 
 impl Scroll {
+    /// Scrolled to the end, as a log opens, to its newest lines.
+    pub fn at_end() -> Scroll {
+        Scroll {
+            offset: usize::MAX,
+            ..Scroll::default()
+        }
+    }
+
     pub fn offset(&self) -> usize {
         self.offset
     }

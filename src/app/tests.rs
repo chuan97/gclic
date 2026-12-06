@@ -2409,3 +2409,60 @@ fn g_capital_p_pushes_naming_where_it_goes_and_sets_the_upstream_the_first_time(
     let new = app.branches.current().unwrap();
     assert_eq!(new.tracks, Some(("origin".to_string(), "new".to_string())));
 }
+
+/// What the command log kept from this repo, as typed.
+fn logged(repo: &TestRepo) -> Vec<(String, bool)> {
+    crate::command_log::entries()
+        .into_iter()
+        .filter(|entry| entry.repo.as_deref() == Some(repo.repo.root()))
+        .map(|entry| (entry.command, entry.error.is_some()))
+        .collect()
+}
+
+#[test]
+fn the_command_log_keeps_what_changed_the_repo_and_how_it_went() {
+    let repo = TestRepo::with_history();
+    repo.write("README.md", "edited\n");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(logged(&repo), [("git add -- README.md".to_string(), false)]);
+    // Discarding saves the file before and after, for undo and redo, which
+    // the log shows too.
+    repo.write("src/main.rs", "gone\n");
+    app.refresh();
+    app.restore_file("src/main.rs");
+    let commands: Vec<String> = logged(&repo)
+        .into_iter()
+        .map(|(command, _)| command)
+        .collect();
+    assert_eq!(
+        commands[1..],
+        [
+            "git hash-object -w --no-filters --stdin-paths",
+            "git restore -- src/main.rs",
+            "git hash-object -w --no-filters --stdin-paths",
+        ]
+    );
+    // A :git command, failed, and why.
+    app.run_command("git switch nowhere");
+    while !app.take_command_result() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        logged(&repo).last().unwrap(),
+        &("git switch nowhere".to_string(), true)
+    );
+    // Reads aren't kept: drawing reads the status, the graph and more.
+    let before = logged(&repo).len();
+    screen(&mut app);
+    assert_eq!(logged(&repo).len(), before);
+    // :commandlog shows them, the newest last.
+    app.modal = Modal::None;
+    app.run_command("commandlog");
+    let shown = screen(&mut app);
+    assert!(
+        shown.contains("Command log") && shown.contains("git add -- README.md"),
+        "{shown}"
+    );
+}

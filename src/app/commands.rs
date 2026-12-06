@@ -30,7 +30,7 @@ impl CommandInfo {
 /// Every command, which the command line's hints, its completion, the help
 /// and the message for an unknown command are all made from. A new command
 /// goes here, besides doing something in `App::run_command`.
-pub const COMMANDS: [CommandInfo; 6] = [
+pub const COMMANDS: [CommandInfo; 7] = [
     CommandInfo {
         key: ":cd",
         args: "[name | ..]",
@@ -55,6 +55,11 @@ pub const COMMANDS: [CommandInfo; 6] = [
         key: ":autofetch",
         args: "[on | off]",
         about: "fetch every minute, or not",
+    },
+    CommandInfo {
+        key: ":commandlog",
+        args: "",
+        about: "the git commands gclic ran that changed something",
     },
     CommandInfo {
         key: ":color",
@@ -266,6 +271,7 @@ impl App {
             "git" => self.run_git(rest),
             "stash" => self.open_stash_picker(),
             "autofetch" => self.autofetch_command(rest.trim()),
+            "commandlog" => self.open_command_log(),
             "color" | "colour" => self.color_command(rest.trim()),
             _ => self.message = format!("Unknown command :{name}. Try {}", command_list()),
         }
@@ -378,6 +384,13 @@ impl App {
             Ok(running) => self.running = Some(running),
             Err(error) => self.modal = Modal::Error(format!("Couldn't run git: {error}")),
         }
+    }
+
+    /// `:commandlog`: the git commands gclic ran that changed a repo or
+    /// reached a remote, oldest first, opened at the newest.
+    pub(super) fn open_command_log(&mut self) {
+        let lines = command_log_lines(&crate::command_log::entries());
+        self.modal = Modal::Output(OutputPopup::of_lines("Command log", lines));
     }
 
     /// Inside Neovim, has it show the repo's colour as it now is.
@@ -497,6 +510,19 @@ impl App {
             return false;
         };
         self.refresh();
+        let error = if stopped {
+            Some("stopped".to_string())
+        } else if !finished.succeeded() {
+            let said = finished
+                .lines
+                .iter()
+                .rev()
+                .find(|line| !line.trim().is_empty());
+            Some(said.map_or("failed".to_string(), |line| crate::ansi::strip_ansi(line)))
+        } else {
+            None
+        };
+        crate::command_log::record(Some(self.repo.root()), label.clone(), error);
         // The Branches title says how long ago the remotes were fetched.
         if !stopped && finished.succeeded() && is_fetch(&label) {
             self.fetcher.fetched();
@@ -682,6 +708,45 @@ pub(super) fn read_clipboard() -> Result<Option<String>> {
     }
 }
 
+/// The log's lines: how long ago, then the command, red if it failed, with
+/// what git said under it. Where it spans repos, a line says which each
+/// group of commands ran in.
+fn command_log_lines(entries: &[crate::command_log::Entry]) -> Vec<Line<'static>> {
+    let dim = Style::default().fg(ui::DIM);
+    if entries.is_empty() {
+        return vec![Line::styled(
+            "Nothing yet: gclic has changed nothing in a repo this session",
+            dim,
+        )];
+    }
+    let mut repos = entries.iter().filter_map(|entry| entry.repo.as_ref());
+    let first = repos.next();
+    let several = repos.any(|repo| Some(repo) != first);
+    let mut lines = Vec::new();
+    let mut last_repo = None;
+    for entry in entries {
+        if several && entry.repo.is_some() && entry.repo != last_repo {
+            let repo = entry.repo.as_deref().unwrap();
+            lines.push(Line::styled(format!("in {}", repos::tilde(repo)), dim));
+            last_repo = entry.repo.clone();
+        }
+        let style = if entry.error.is_some() {
+            Style::default().fg(ui::error())
+        } else {
+            Style::default()
+        };
+        let ago = crate::command_log::ago(entry.at);
+        lines.push(Line::from(vec![
+            Span::styled(format!("{ago:>10}  "), dim),
+            Span::styled(entry.command.clone(), style),
+        ]));
+        if let Some(error) = &entry.error {
+            lines.push(Line::styled(format!("{:>10}  {error}", ""), dim));
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,7 +756,7 @@ mod tests {
         let (_, wide) = command_hint("", 100);
         assert_eq!(
             wide,
-            "cd · git · ! · stash · autofetch · color   tab completes · esc cancel"
+            "cd · git · ! · stash · autofetch · commandlog · color   tab completes · esc cancel"
         );
         let (_, narrow) = command_hint("", 20);
         assert_eq!(narrow, "cd · git · ! · …");
@@ -702,10 +767,10 @@ mod tests {
     fn typing_a_name_narrows_the_hint_down_to_one_command() {
         assert_eq!(
             command_hint("c", 100),
-            (String::new(), "cd · color".to_string())
+            (String::new(), "cd · commandlog · color".to_string())
         );
-        let (ghost, hint) = command_hint("co", 100);
-        assert_eq!(ghost, "lor");
+        let (ghost, hint) = command_hint("col", 100);
+        assert_eq!(ghost, "or");
         assert_eq!(
             hint,
             "[#rrggbb | reset | on | off]   this repo's colour   tab completes"
@@ -730,17 +795,22 @@ mod tests {
 
     #[test]
     fn tab_completes_a_command_name() {
-        assert_eq!(complete_command("co").as_deref(), Some("color "));
+        assert_eq!(complete_command("col").as_deref(), Some("color "));
+        assert_eq!(complete_command("com").as_deref(), Some("commandlog"));
         assert_eq!(complete_command("a").as_deref(), Some("autofetch "));
         assert_eq!(complete_command("st").as_deref(), Some("stash"));
         // Only as far as the names share.
         assert_eq!(complete_command("c"), None);
+        assert_eq!(complete_command("co"), None);
         assert_eq!(complete_command("color "), None);
     }
 
     #[test]
     fn every_command_is_in_the_help_and_the_unknown_command_message() {
         assert_eq!(COMMAND_HELP.len(), COMMANDS.len());
-        assert_eq!(command_list(), ":cd, :git, :!, :stash, :autofetch, :color");
+        assert_eq!(
+            command_list(),
+            ":cd, :git, :!, :stash, :autofetch, :commandlog, :color"
+        );
     }
 }
