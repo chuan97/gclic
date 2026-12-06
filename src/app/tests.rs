@@ -2264,3 +2264,15 @@ fn only_a_diff_that_may_have_changed_is_read_again() {
     assert!(!may_change(&commit, true));
     assert!(!may_change(&refs, false) && may_change(&refs, true));
 }
+
+#[test]
+fn the_changes_pane_shows_what_each_file_adds_and_removes() {
+    let repo = TestRepo::with_history();
+    repo.write("README.md", "# Test\n\nMore.\nAnd more.\n");
+    repo.write("new.txt", "one\ntwo\n");
+    let mut app = app_on(&repo);
+    let shown = screen(&mut app);
+    let row = |name: &str| shown.lines().find(|line| line.contains(name)).unwrap_or("");
+    assert!(row("README.md").contains("+1"), "{shown}");
+    assert!(row("new.txt").contains("+2"), "{shown}");
+}

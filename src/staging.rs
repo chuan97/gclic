@@ -377,8 +377,9 @@ impl StagingPanel {
             lines.push(Line::styled(format!("{name} ({})", files.len()), heading));
             for entry in files {
                 let line = file_line(entry, index == self.cursor.index, focused);
+                // The folder gives way first, then most of the name, to the counts.
                 lines.push(ui::fit(
-                    line,
+                    ui::with_line_counts(line, entry.lines),
                     &[(FOLDER, 0), (NAME, NAME_KEPT)],
                     inner.width as usize,
                 ));

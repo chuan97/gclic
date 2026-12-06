@@ -13,6 +13,23 @@ fn entry(status: char, path: &str) -> FileEntry {
     }
 }
 
+/// `git::status` without the lines each file adds and removes: these tests
+/// are about which files are listed where, and the counts have a test of
+/// their own, in `git.rs`.
+fn status(repo: &Repo) -> Result<Status> {
+    let mut status = super::status(repo)?;
+    for list in [
+        &mut status.conflicted,
+        &mut status.staged,
+        &mut status.unstaged,
+    ] {
+        for file in list.iter_mut() {
+            file.lines = Lines::Unknown;
+        }
+    }
+    Ok(status)
+}
+
 fn paths(files: &[FileEntry]) -> Vec<&str> {
     files.iter().map(|file| file.path.as_str()).collect()
 }
