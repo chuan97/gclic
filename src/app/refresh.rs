@@ -232,7 +232,19 @@ impl App {
             return;
         }
         match status {
-            Ok(status) => self.staging.set_status(status),
+            Ok(status) => {
+                // A file changed: a comparison with the working tree is read
+                // again, as the Changes pane is.
+                if self.staging.status() != &status
+                    && self
+                        .compare
+                        .as_ref()
+                        .is_some_and(|c| c.tracks_working_tree())
+                {
+                    self.ask_for_reads();
+                }
+                self.staging.set_status(status);
+            }
             Err(error) => self.message = error.to_string(),
         }
         // While browsing Changes the diff follows the selection, which the new
@@ -380,11 +392,13 @@ impl App {
 }
 
 /// Whether a diff may have changed since it was read, given whether a ref
-/// has `moved` since. The working tree's can change at any time. A commit's
-/// or a stash's never does, and a comparison's only when a ref moves.
+/// has `moved` since. The working tree's can change at any time, a
+/// comparison with it included. A commit's or a stash's never does, and
+/// another comparison's only when a ref moves.
 pub(super) fn may_change(source: &DiffSource, moved: bool) -> bool {
     match source {
         DiffSource::Commit { .. } | DiffSource::Stash { .. } => false,
+        DiffSource::Refs { b, .. } if b == git::WORKING_TREE => true,
         DiffSource::Refs { .. } => moved,
         _ => source.is_working_tree(),
     }

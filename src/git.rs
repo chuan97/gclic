@@ -69,8 +69,7 @@ pub struct FileEntry {
     pub lines: Lines,
 }
 
-/// How many lines a file's change adds and removes, where it's known: for a
-/// commit's, a stash's or a comparison's files, not the working tree's.
+/// How many lines a file's change adds and removes, where it's known.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Lines {
     #[default]
@@ -395,18 +394,80 @@ fn ssh_command(repo: &Repo) -> String {
 
 // ---------------------------------------------------------------- staging
 
+/// The files changed, staged and not, with the lines each adds and removes,
+/// which git is asked for at the same time as the status.
 pub fn status(repo: &Repo) -> Result<Status> {
-    let text = run(
-        repo,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=all",
-        ],
-    )?;
-    Ok(parse_status(&text))
+    let numstat = |cached: bool| {
+        let mut args = vec!["diff", "--numstat", "-z", "--no-renames"];
+        if cached {
+            args.insert(1, "--cached");
+        }
+        run(repo, &args)
+    };
+    let (text, unstaged, staged) = thread::scope(|scope| {
+        let unstaged = scope.spawn(|| numstat(false));
+        let staged = scope.spawn(|| numstat(true));
+        let text = run(
+            repo,
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+            ],
+        );
+        (text, unstaged.join(), staged.join())
+    });
+    let mut status = parse_status(&text?);
+    // Without them, the files still show, just without their counts.
+    if let Ok(Ok(numstat)) = unstaged {
+        add_lines(&mut status.unstaged, &numstat);
+    }
+    if let Ok(Ok(numstat)) = staged {
+        add_lines(&mut status.staged, &numstat);
+    }
+    count_untracked(repo, &mut status.unstaged);
+    Ok(status)
+}
+
+/// The most of one untracked file read to count its lines, and of all of
+/// them at once, as the status is read every second: past that, a file
+/// shows no count.
+const UNTRACKED_FILE_BYTES: u64 = 1 << 20;
+const UNTRACKED_BYTES: u64 = 4 << 20;
+
+/// Counts the lines of untracked files, which git has no diff of: all
+/// added, as they would be once staged. Binary files say so.
+fn count_untracked(repo: &Repo, files: &mut [FileEntry]) {
+    let mut budget = UNTRACKED_BYTES;
+    for file in files.iter_mut().filter(|file| file.status == '?') {
+        let path = repo.root().join(&file.path);
+        let Ok(size) = std::fs::metadata(&path).map(|meta| meta.len()) else {
+            continue;
+        };
+        if size > UNTRACKED_FILE_BYTES || size > budget {
+            continue;
+        }
+        budget -= size;
+        if let Ok(bytes) = std::fs::read(&path) {
+            file.lines = lines_of(&bytes);
+        }
+    }
+}
+
+/// A new file's lines, as git counts them: a last line without a newline
+/// counts too. Binary, as git decides, if a NUL is near the start.
+fn lines_of(bytes: &[u8]) -> Lines {
+    if bytes.iter().take(8000).any(|&byte| byte == 0) {
+        return Lines::Binary;
+    }
+    let newlines = bytes.iter().filter(|&&byte| byte == b'\n').count();
+    let unfinished = bytes.last().is_some_and(|&byte| byte != b'\n');
+    Lines::Counted {
+        added: newlines + usize::from(unfinished),
+        removed: 0,
+    }
 }
 
 /// Each entry looks like `XY path`, where X is the staged state and Y the
@@ -640,6 +701,10 @@ pub fn commit(repo: &Repo, message: &str) -> Result<()> {
 
 // ------------------------------------------------------------------ diffs
 
+/// The working tree, as the side of a comparison it can be: the one compared
+/// to. A ref's name can't hold a space, so no ref is ever taken for it.
+pub const WORKING_TREE: &str = "working tree";
+
 /// The diff of the whole file, or just the changes.
 pub fn diff(repo: &Repo, source: &DiffSource, whole: bool) -> Result<String> {
     const EXT: &str = "--no-ext-diff";
@@ -683,6 +748,14 @@ pub fn diff(repo: &Repo, source: &DiffSource, whole: bool) -> Result<String> {
                 path,
             ],
         ),
+        DiffSource::Refs { a, b, path } if b == WORKING_TREE => {
+            let text = run(repo, &["diff", EXT, COLOR, context, a, "--", path])?;
+            // Git has nothing to say of a file it doesn't track, which is new.
+            if text.is_empty() && !is_tracked(repo, path) && repo.file(path).exists() {
+                return diff(repo, &DiffSource::Untracked(path.clone()), whole);
+            }
+            Ok(text)
+        }
         DiffSource::Refs { a, b, path } => {
             run(repo, &["diff", EXT, COLOR, context, a, b, "--", path])
         }
@@ -726,6 +799,9 @@ pub fn file_versions(repo: &Repo, source: &DiffSource) -> (Option<String>, Optio
         // The diff is against the first parent, which `^` names.
         DiffSource::Commit { sha, .. } => {
             (Version::At(format!("{sha}^")), Version::At(sha.clone()))
+        }
+        DiffSource::Refs { a, b, .. } if b == WORKING_TREE => {
+            (Version::At(a.clone()), Version::OnDisk)
         }
         DiffSource::Refs { a, b, .. } => (Version::At(a.clone()), Version::At(b.clone())),
         DiffSource::Stash { sha, untracked, .. } => {
@@ -1301,8 +1377,37 @@ pub fn merge_base(repo: &Repo, a: &str, b: &str) -> Option<String> {
     try_run(repo, &["merge-base", a, b])
 }
 
+/// The files that differ from `a` to `b`. To the working tree, its new
+/// files are among them, as they would be once added.
 pub fn changed_files(repo: &Repo, a: &str, b: &str) -> Result<Vec<FileEntry>> {
-    files_with_lines(repo, &["diff", "--no-renames", "-z", a, b, "--"])
+    if b != WORKING_TREE {
+        return files_with_lines(repo, &["diff", "--no-renames", "-z", a, b, "--"]);
+    }
+    let (tracked, untracked) = thread::scope(|scope| {
+        let untracked =
+            scope.spawn(|| run(repo, &["ls-files", "--others", "--exclude-standard", "-z"]));
+        let tracked = files_with_lines(repo, &["diff", "--no-renames", "-z", a, "--"]);
+        (tracked, untracked.join())
+    });
+    let mut files = tracked?;
+    let new = untracked.unwrap_or_else(|_| Err(anyhow!("git crashed")))?;
+    let mut new: Vec<FileEntry> = new
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(|path| FileEntry {
+            status: '?',
+            path: path.to_string(),
+            ..Default::default()
+        })
+        .collect();
+    count_untracked(repo, &mut new);
+    files.extend(new);
+    Ok(files)
+}
+
+/// Whether git tracks the file: it's in the index.
+fn is_tracked(repo: &Repo, path: &str) -> bool {
+    try_run(repo, &["ls-files", "--", path]).is_some_and(|listed| !listed.is_empty())
 }
 
 #[cfg(test)]
@@ -1361,6 +1466,29 @@ mod tests {
         assert!(!looks_like_sha(&"a".repeat(41)));
         assert!(!looks_like_sha("feature"));
         assert!(!looks_like_sha(""));
+    }
+
+    #[test]
+    fn status_counts_each_file_s_lines_staged_and_not() {
+        let repo = TestRepo::with_history();
+        // README.md is "# Test\n\nMore.\n": one line goes, two come.
+        repo.write("README.md", "# Test\n\nOne.\nTwo.\n");
+        repo.git(&["add", "README.md"]);
+        repo.write("README.md", "# Test\n\nOne.\n");
+        repo.write("new.txt", "a\nb\nlast without a newline");
+        std::fs::write(repo.root().join("image.bin"), [0u8, 1, 2]).unwrap();
+        let status = status(&repo).unwrap();
+        let lines = |files: &[FileEntry], path: &str| {
+            files
+                .iter()
+                .find(|file| file.path == path)
+                .map(|file| file.lines)
+        };
+        let counted = |added, removed| Some(Lines::Counted { added, removed });
+        assert_eq!(lines(&status.staged, "README.md"), counted(2, 1));
+        assert_eq!(lines(&status.unstaged, "README.md"), counted(0, 1));
+        assert_eq!(lines(&status.unstaged, "new.txt"), counted(3, 0));
+        assert_eq!(lines(&status.unstaged, "image.bin"), Some(Lines::Binary));
     }
 
     #[test]

@@ -13,6 +13,23 @@ fn entry(status: char, path: &str) -> FileEntry {
     }
 }
 
+/// `git::status` without the lines each file adds and removes: these tests
+/// are about which files are listed where, and the counts have a test of
+/// their own, in `git.rs`.
+fn status(repo: &Repo) -> Result<Status> {
+    let mut status = super::status(repo)?;
+    for list in [
+        &mut status.conflicted,
+        &mut status.staged,
+        &mut status.unstaged,
+    ] {
+        for file in list.iter_mut() {
+            file.lines = Lines::Unknown;
+        }
+    }
+    Ok(status)
+}
+
 fn paths(files: &[FileEntry]) -> Vec<&str> {
     files.iter().map(|file| file.path.as_str()).collect()
 }
@@ -357,6 +374,43 @@ fn comparing_two_refs_counts_their_commits_and_lists_their_files() {
         path: "feature.txt".to_string(),
     };
     assert!(diff(&repo, &source, false).unwrap().contains("+new"));
+}
+
+#[test]
+fn comparing_with_the_working_tree_takes_in_every_change_new_files_too() {
+    let repo = TestRepo::with_history();
+    repo.write("README.md", "staged\n");
+    stage(&repo, "README.md").unwrap();
+    repo.write("src/main.rs", "edited\n");
+    repo.write("new.txt", "one\ntwo\n");
+    let files = changed_files(&repo, "main~1", WORKING_TREE).unwrap();
+    assert_eq!(paths(&files), ["README.md", "src/main.rs", "new.txt"]);
+    let new = files.iter().find(|file| file.path == "new.txt").unwrap();
+    assert_eq!(
+        new.lines,
+        Lines::Counted {
+            added: 2,
+            removed: 0
+        }
+    );
+    // Each file's diff, the new one's against nothing.
+    let source = |path: &str| DiffSource::Refs {
+        a: "main~1".to_string(),
+        b: WORKING_TREE.to_string(),
+        path: path.to_string(),
+    };
+    assert!(
+        diff(&repo, &source("README.md"), false)
+            .unwrap()
+            .contains("+staged")
+    );
+    assert!(
+        diff(&repo, &source("new.txt"), false)
+            .unwrap()
+            .contains("+two")
+    );
+    let (_, now) = file_versions(&repo, &source("src/main.rs"));
+    assert_eq!(now.as_deref(), Some("edited\n"));
 }
 
 // -------------------------------------------------------------- conflicts
