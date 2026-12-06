@@ -426,6 +426,12 @@ pub struct GraphPanel {
     typing: bool,
     /// Where the cursor was when typing began, to search on from.
     search_from: usize,
+    /// The refs fingerprint the commits were last read at. Nothing the graph
+    /// shows changes until a ref moves, so until then it isn't read again.
+    read_at: Option<String>,
+    /// How many times the commits were read, for tests.
+    #[cfg(test)]
+    pub reads: usize,
 }
 
 impl GraphPanel {
@@ -447,6 +453,9 @@ impl GraphPanel {
             search: String::new(),
             typing: false,
             search_from: 0,
+            read_at: None,
+            #[cfg(test)]
+            reads: 0,
         }
     }
 
@@ -669,7 +678,22 @@ impl GraphPanel {
         self.expanded.iter().find(|expanded| expanded.sha == *sha)
     }
 
+    /// Reads the commits again if a ref has moved since they were read, by
+    /// `fingerprint`: staging or restoring files leaves the graph as it was.
+    pub fn refresh_if_moved(&mut self, fingerprint: &str) -> Result<()> {
+        if self.read_at.as_deref() == Some(fingerprint) {
+            return Ok(());
+        }
+        self.refresh()?;
+        self.read_at = Some(fingerprint.to_string());
+        Ok(())
+    }
+
     pub fn refresh(&mut self) -> Result<()> {
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
         let selected_sha = self.commits.get(self.selected).map(|c| c.sha.clone());
         // Browsing the top of the chain follows new commits as they arrive.
         // A selected file stays selected, along with the commit it belongs to.

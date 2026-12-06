@@ -2099,3 +2099,30 @@ fn a_saved_comment_is_copied_on_its_own_with_its_line_and_where_it_is() {
     assert_eq!(app.message, "Comment removed");
     assert_eq!(take_copied(), None);
 }
+
+#[test]
+fn the_graph_is_read_again_only_when_a_ref_moves() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    let reads = app.graph.reads;
+    // Staging moves no ref, so the graph stays as it was read.
+    repo.write("README.md", "changed\n");
+    repo.git(&["add", "README.md"]);
+    app.refresh();
+    assert_eq!(app.graph.reads, reads);
+    // A commit moves one.
+    repo.git(&["commit", "-qm", "Change the README"]);
+    app.refresh();
+    assert_eq!(app.graph.reads, reads + 1);
+    // So does a stash, and dropping one that isn't the newest, though that
+    // leaves every ref where it was.
+    for text in ["one\n", "two\n"] {
+        repo.write("README.md", text);
+        repo.git(&["stash", "-q"]);
+    }
+    app.refresh();
+    assert_eq!(app.graph.reads, reads + 2);
+    repo.git(&["stash", "drop", "-q", "stash@{1}"]);
+    app.refresh();
+    assert_eq!(app.graph.reads, reads + 3);
+}

@@ -30,19 +30,27 @@ impl App {
             ..
         } = self;
         let (fingerprint, results) = thread::scope(|scope| {
-            let fingerprint = scope.spawn(|| git::refs_fingerprint(repo));
+            // The graph reads its commits only if a ref has moved, which the
+            // fingerprint, a single quick git call, tells first.
+            let graphed = scope.spawn(|| {
+                let fingerprint = git::refs_fingerprint(repo);
+                let result = graph.refresh_if_moved(&fingerprint);
+                (fingerprint, result)
+            });
             let staged = scope.spawn(|| staging.refresh());
-            let graphed = scope.spawn(|| graph.refresh());
             let compared = scope.spawn(|| compare.as_mut().map_or(Ok(()), |c| c.refresh()));
             let listed = branches.refresh();
             let crashed = || Err(anyhow::anyhow!("A refresh crashed"));
+            let (fingerprint, graphed) = graphed
+                .join()
+                .unwrap_or_else(|_| (String::new(), crashed()));
             let results = [
                 listed,
                 staged.join().unwrap_or_else(|_| crashed()),
-                graphed.join().unwrap_or_else(|_| crashed()),
+                graphed,
                 compared.join().unwrap_or_else(|_| crashed()),
             ];
-            (fingerprint.join().unwrap_or_default(), results)
+            (fingerprint, results)
         });
         self.refs_fingerprint = fingerprint;
         self.graph.color_by(self.branches.list());
