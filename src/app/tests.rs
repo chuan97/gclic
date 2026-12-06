@@ -9,8 +9,27 @@ fn app_on(repo: &TestRepo) -> App {
     App::new(repo.repo.clone(), PathBuf::new())
 }
 
+/// A key, then a moment for what it asked of the worker to come back, as a
+/// user would see it.
 fn press(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::from(code));
+    settle(app);
+}
+
+/// Waits for the reads asked of the worker, the graph's and a comparison's,
+/// to come back, and takes them in.
+fn settle(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let reading =
+        |app: &App| app.graph.is_reading() || app.compare.as_ref().is_some_and(|c| c.is_reading());
+    while reading(app) {
+        assert!(
+            Instant::now() < deadline,
+            "the worker's reads never came back"
+        );
+        app.take_worker_results();
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 #[test]
@@ -457,6 +476,7 @@ fn screen(app: &mut App) -> String {
 
 /// The screen as the app draws it in `width` by `height`, as text.
 fn screen_at(app: &mut App, width: u16, height: u16) -> String {
+    settle(app);
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -2109,10 +2129,12 @@ fn the_graph_is_read_again_only_when_a_ref_moves() {
     repo.write("README.md", "changed\n");
     repo.git(&["add", "README.md"]);
     app.refresh();
+    settle(&mut app);
     assert_eq!(app.graph.reads, reads);
     // A commit moves one.
     repo.git(&["commit", "-qm", "Change the README"]);
     app.refresh();
+    settle(&mut app);
     assert_eq!(app.graph.reads, reads + 1);
     // So does a stash, and dropping one that isn't the newest, though that
     // leaves every ref where it was.
@@ -2121,8 +2143,65 @@ fn the_graph_is_read_again_only_when_a_ref_moves() {
         repo.git(&["stash", "-q"]);
     }
     app.refresh();
+    settle(&mut app);
     assert_eq!(app.graph.reads, reads + 2);
     repo.git(&["stash", "drop", "-q", "stash@{1}"]);
     app.refresh();
+    settle(&mut app);
     assert_eq!(app.graph.reads, reads + 3);
+}
+
+#[test]
+fn the_graph_and_a_comparison_are_read_on_the_worker_once_a_ref_moves() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    let reading = |app: &App| {
+        (
+            app.graph.is_reading(),
+            app.compare.as_ref().unwrap().is_reading(),
+        )
+    };
+    // An edit moves no ref, so neither is read again.
+    repo.write("README.md", "edited\n");
+    app.refresh();
+    assert_eq!(reading(&app), (false, false));
+    // A commit does, and until the worker's reads come back, both show what
+    // they did.
+    repo.git(&["commit", "-qam", "Made elsewhere"]);
+    app.refresh();
+    assert_eq!(reading(&app), (true, true));
+    assert!(
+        !app.graph
+            .shown_subjects()
+            .contains(&"Made elsewhere".to_string())
+    );
+    settle(&mut app);
+    assert!(
+        app.graph
+            .shown_subjects()
+            .contains(&"Made elsewhere".to_string())
+    );
+    let (counts, _) = app.compare.as_ref().unwrap().counts_and_paths();
+    assert_eq!(counts, (1, 1), "main has one commit feature lacks now");
+}
+
+#[test]
+fn swapping_a_comparison_while_it_s_read_reads_it_the_new_way_round() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    repo.git(&["switch", "-q", "feature"]);
+    repo.write("second.txt", "more\n");
+    repo.commit("More on feature");
+    repo.git(&["switch", "-q", "main"]);
+    app.refresh();
+    // r before the read of main → feature comes back.
+    app.handle_key(KeyEvent::from(KeyCode::Char('r')));
+    settle(&mut app);
+    let compare = app.compare.as_ref().unwrap();
+    assert_eq!(compare.refs(), "feature → main");
+    let (counts, paths) = compare.counts_and_paths();
+    assert_eq!(counts, (2, 0));
+    assert!(paths.contains(&"second.txt".to_string()), "{paths:?}");
 }

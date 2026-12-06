@@ -7,7 +7,7 @@
 
 use crate::app::{Action, StashAction};
 use crate::file_list::FileList;
-use crate::git::{self, DiffSource, Repo, Stash};
+use crate::git::{self, DiffSource, FileEntry, Repo, Stash};
 use crate::ui;
 use anyhow::Result;
 use ratatui::Frame;
@@ -34,6 +34,45 @@ pub struct ComparePanel {
     repo: Repo,
     subject: Subject,
     files: FileList,
+    /// The refs fingerprint a comparison was last asked for at. It only
+    /// changes when a ref moves, so until then it isn't read again.
+    asked_at: Option<String>,
+    /// The read under way on the worker, by its number. Only its result is
+    /// taken: any other is for a comparison since replaced or swapped.
+    pending: Option<u64>,
+}
+
+/// A comparison read on the worker, ready to show.
+pub struct Loaded {
+    from: String,
+    to: String,
+    /// Commits only in `from`, and only in `to`.
+    counts: (usize, usize),
+    merge_base: Option<String>,
+    files: Vec<FileEntry>,
+}
+
+/// Reads how `to` differs from `from`, in three separate git calls, so they
+/// run at once.
+pub fn load(repo: &Repo, from: &str, to: &str) -> Result<Loaded> {
+    let (counts, merge_base, files) = thread::scope(|scope| {
+        let base = scope.spawn(|| git::merge_base(repo, from, to));
+        let files = scope.spawn(|| git::changed_files(repo, from, to));
+        let counts = git::ahead_behind(repo, from, to);
+        let crashed = || Err(anyhow::anyhow!("git crashed"));
+        (
+            counts,
+            base.join().unwrap_or(None),
+            files.join().unwrap_or_else(|_| crashed()),
+        )
+    });
+    Ok(Loaded {
+        from: from.to_string(),
+        to: to.to_string(),
+        counts: counts?,
+        merge_base,
+        files: files?,
+    })
 }
 
 impl ComparePanel {
@@ -50,6 +89,8 @@ impl ComparePanel {
             repo: repo.clone(),
             subject,
             files,
+            asked_at: None,
+            pending: None,
         };
         compare.refresh()?;
         Ok(compare)
@@ -61,11 +102,74 @@ impl ComparePanel {
             repo: repo.clone(),
             subject: Subject::Stash(stash),
             files,
+            asked_at: None,
+            pending: None,
         })
     }
 
-    /// For a comparison, three separate git calls, so they run at once.
-    pub fn refresh(&mut self) -> Result<()> {
+    /// Reads a comparison here, waiting for git, as when it opens.
+    fn refresh(&mut self) -> Result<()> {
+        let Subject::Refs { from, to, .. } = &self.subject else {
+            return Ok(());
+        };
+        let loaded = load(&self.repo, from, to)?;
+        self.show(loaded);
+        Ok(())
+    }
+
+    /// Whether a read asked of the worker hasn't come back yet.
+    #[cfg(test)]
+    pub fn is_reading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Forgets the read under way, as when the worker had to be restarted,
+    /// so the next refresh asks for one again.
+    pub fn ask_again(&mut self) {
+        self.pending = None;
+        self.asked_at = None;
+    }
+
+    /// Notes that the comparison was just read, as of the refs `fingerprint`.
+    pub fn read_at(&mut self, fingerprint: &str) {
+        self.asked_at = Some(fingerprint.to_string());
+    }
+
+    /// The refs to ask the worker to compare, in a read numbered `id`, if a
+    /// ref has moved since the comparison was last asked for, by
+    /// `fingerprint`. Never for a stash, which never changes, though it may
+    /// be dropped, which actions on it find out.
+    pub fn ask_if_moved(&mut self, fingerprint: &str, id: u64) -> Option<(String, String)> {
+        let Subject::Refs { from, to, .. } = &self.subject else {
+            return None;
+        };
+        if self.asked_at.as_deref() == Some(fingerprint) {
+            return None;
+        }
+        self.asked_at = Some(fingerprint.to_string());
+        self.pending = Some(id);
+        Some((from.clone(), to.clone()))
+    }
+
+    /// Takes in a read from the worker, unless another has been asked for
+    /// since. Whether it was taken. Failed, the next refresh asks again.
+    pub fn take(&mut self, id: u64, loaded: Result<Loaded>) -> Result<bool> {
+        if self.pending != Some(id) {
+            return Ok(false);
+        }
+        self.pending = None;
+        match loaded {
+            Ok(loaded) => Ok(self.show(loaded)),
+            Err(error) => {
+                self.asked_at = None;
+                Err(error)
+            }
+        }
+    }
+
+    /// Shows a comparison just read, if it's of the refs compared. Whether it
+    /// was.
+    fn show(&mut self, loaded: Loaded) -> bool {
         let Subject::Refs {
             from,
             to,
@@ -74,26 +178,15 @@ impl ComparePanel {
             merge_base,
         } = &mut self.subject
         else {
-            // A stash never changes, though it may be dropped, which actions
-            // on it find out.
-            return Ok(());
+            return false;
         };
-        let (repo, a, b) = (&self.repo, &*from, &*to);
-        let (counts, base, files) = thread::scope(|scope| {
-            let base = scope.spawn(|| git::merge_base(repo, a, b));
-            let files = scope.spawn(|| git::changed_files(repo, a, b));
-            let counts = git::ahead_behind(repo, a, b);
-            let crashed = || Err(anyhow::anyhow!("git crashed"));
-            (
-                counts,
-                base.join().unwrap_or(None),
-                files.join().unwrap_or_else(|_| crashed()),
-            )
-        });
-        (*only_from, *only_to) = counts?;
-        *merge_base = base;
-        self.files.set_files(files?);
-        Ok(())
+        if (&loaded.from, &loaded.to) != (from, to) {
+            return false;
+        }
+        (*only_from, *only_to) = loaded.counts;
+        *merge_base = loaded.merge_base;
+        self.files.set_files(loaded.files);
+        true
     }
 
     /// Swaps from and to. Nothing needs asking git again: the common
@@ -113,6 +206,11 @@ impl ComparePanel {
         std::mem::swap(from, to);
         std::mem::swap(only_from, only_to);
         self.files.swap_refs();
+        // A read under way is of the refs the other way round, so it's asked
+        // for again, the way they are now.
+        if self.pending.take().is_some() {
+            self.asked_at = None;
+        }
         match self.files.selected_source() {
             Some(source) => Action::PreviewDiff(source),
             None => Action::None,
@@ -163,6 +261,19 @@ impl ComparePanel {
             ]),
         }
         hints
+    }
+
+    /// Commits only in from, and only in to, and the files that differ.
+    #[cfg(test)]
+    pub fn counts_and_paths(&self) -> ((usize, usize), Vec<String>) {
+        let counts = match &self.subject {
+            Subject::Refs {
+                only_from, only_to, ..
+            } => (*only_from, *only_to),
+            Subject::Stash(_) => (0, 0),
+        };
+        let paths = self.files.files().iter().map(|f| f.path.clone()).collect();
+        (counts, paths)
     }
 
     /// What esc does.
@@ -302,6 +413,8 @@ mod tests {
                 merge_base: Some("abc".to_string()),
             },
             files: FileList::new("main".to_string(), "feature".to_string(), files),
+            asked_at: None,
+            pending: None,
         }
     }
 
@@ -401,6 +514,8 @@ mod tests {
             repo: Repo::nowhere(),
             files: FileList::stash(stash.sha.clone(), files),
             subject: Subject::Stash(stash),
+            asked_at: None,
+            pending: None,
         }
     }
 

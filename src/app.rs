@@ -377,6 +377,9 @@ pub struct App {
     /// asked for before the latest one may have read the repo before a
     /// change, so its result is dropped.
     generation: u64,
+    /// Numbers the reads asked of the worker for the graph and comparisons,
+    /// so each pane takes only the result of the last one it asked for.
+    reads: u64,
 }
 
 impl App {
@@ -424,6 +427,7 @@ impl App {
             accent: Accent::of(&repo),
             accent_bar: accent::bar_shown(&repo),
             generation: 0,
+            reads: 0,
             history: undo::History::default(),
             repo,
         };
@@ -758,6 +762,7 @@ impl App {
         self.apply(action);
         if self.view.focused(Pane::Graph) {
             self.sync_details();
+            self.ask_for_more_commits();
         }
     }
 
@@ -821,6 +826,8 @@ impl App {
         if let Some(compare) = &mut self.compare {
             let action = compare.swap();
             self.apply(action);
+            // A read under way was of the other way round.
+            self.ask_for_reads();
         }
     }
 
@@ -877,6 +884,11 @@ impl App {
         self.view.zoomed = false;
         let first = compare.selected_source();
         self.compare = Some(compare);
+        // Just read, as of the refs the last refresh saw. If they've moved
+        // since, the next refresh reads it again.
+        if let Some(compare) = &mut self.compare {
+            compare.read_at(&self.refs_fingerprint);
+        }
         self.focus_left(Pane::Compare);
         // The first file's diff shows beside the list at once, where there's
         // room for both. Too narrow, it would hide the list.

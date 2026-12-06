@@ -1,13 +1,16 @@
-//! A background thread for slow reads: polling the repo for changes,
-//! counting a commit's size for its details, and colouring diffs. The UI hands it jobs and picks up the results when they
-//! arrive, so keys never wait for them.
+//! A background thread for slow reads: polling the repo for changes, reading
+//! the graph's commits and a comparison again once a ref has moved, counting
+//! a commit's size for its details, and colouring diffs. The UI hands it jobs
+//! and picks up the results when they arrive, so keys never wait for them.
 //!
 //! Only reads happen here. Anything that changes the repo stays on the UI
 //! thread, in order. Results say what they answer, so the UI can drop any
 //! that are out of date by the time they arrive.
 
+use crate::compare;
 use crate::diff::{self, Colored, DiffView};
 use crate::git::{self, ChangeSize, Repo, Status};
+use crate::graph;
 use anyhow::Result;
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -20,6 +23,10 @@ enum Job {
         generation: u64,
         diff: Option<DiffView>,
     },
+    /// The graph's commits, in a read numbered `id`.
+    Graph { id: u64, request: graph::Request },
+    /// A comparison, in a read numbered `id`.
+    Compare { id: u64, from: String, to: String },
     /// How big a commit is, by its sha, for its details.
     Size(String),
     /// A diff with its syntax colours.
@@ -35,6 +42,16 @@ pub enum Done {
         status: Result<Status>,
         diff: Option<(DiffView, Result<String>)>,
     },
+    /// The read numbered `id`, which the UI takes if it's still the one
+    /// it waits for.
+    Graph {
+        id: u64,
+        loaded: Result<graph::Loaded>,
+    },
+    Compare {
+        id: u64,
+        loaded: Result<compare::Loaded>,
+    },
     /// None if git couldn't count it.
     Size {
         sha: String,
@@ -48,12 +65,15 @@ pub enum Done {
     },
 }
 
-/// The jobs waiting. A poll goes first, then a commit's size, then any
-/// highlighting. There's at most one poll and one size, as a newer one makes
-/// an older one pointless: the details have moved on to another commit.
+/// The jobs waiting. A poll goes first, then the graph's and a comparison's
+/// reads, then a commit's size, then any highlighting. There's at most one of
+/// each but the highlights, as a newer one makes an older one pointless: the
+/// refs have moved again, or the details have moved on to another commit.
 #[derive(Default)]
 struct Queue {
     poll: Option<Job>,
+    graph: Option<Job>,
+    compare: Option<Job>,
     size: Option<String>,
     highlights: VecDeque<DiffView>,
     /// The app let go of the worker, as when it moves to another repo, so
@@ -65,6 +85,8 @@ impl Queue {
     fn next(&mut self) -> Option<Job> {
         self.poll
             .take()
+            .or_else(|| self.graph.take())
+            .or_else(|| self.compare.take())
             .or_else(|| self.size.take().map(Job::Size))
             .or_else(|| self.highlights.pop_front().map(Job::Highlight))
     }
@@ -104,6 +126,16 @@ impl Worker {
     /// Asks for a poll, replacing one still waiting.
     pub fn poll(&self, generation: u64, diff: Option<DiffView>) {
         self.with_queue(|queue| queue.poll = Some(Job::Poll { generation, diff }));
+    }
+
+    /// Asks for the graph's commits, replacing a read still waiting.
+    pub fn read_graph(&self, id: u64, request: graph::Request) {
+        self.with_queue(|queue| queue.graph = Some(Job::Graph { id, request }));
+    }
+
+    /// Asks for a comparison, replacing a read still waiting.
+    pub fn read_compare(&self, id: u64, from: String, to: String) {
+        self.with_queue(|queue| queue.compare = Some(Job::Compare { id, from, to }));
     }
 
     /// Asks for a commit's size, replacing one still waiting.
@@ -187,6 +219,14 @@ fn run(repo: &Repo, job: Job) -> Option<Done> {
                 diff: diff.join().unwrap_or(None),
             }
         })),
+        Job::Graph { id, request } => Some(Done::Graph {
+            id,
+            loaded: graph::load(repo, &request.refs, request.limit),
+        }),
+        Job::Compare { id, from, to } => Some(Done::Compare {
+            id,
+            loaded: compare::load(repo, &from, &to),
+        }),
         Job::Size(sha) => {
             let size = git::commit_size(repo, &sha).ok();
             Some(Done::Size { sha, size })

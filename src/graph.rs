@@ -18,6 +18,8 @@ use std::thread;
 /// Also read by the app, which writes key marks right after it.
 pub const TITLE: &str = " Graph ";
 
+/// How many commits the graph reads at first. Nearing the last one read, it
+/// reads twice as many, as long as git has more.
 const COMMIT_LIMIT: usize = 500;
 /// The number of refs that fit in the bitmask `reach_masks` builds.
 const MAX_MASK_BITS: usize = 64;
@@ -379,7 +381,7 @@ fn commit_colors(masks: &[u64], colors: &[Color]) -> Vec<Color> {
 }
 
 /// A named ref on screen and the commit it points at.
-struct Tip {
+pub struct Tip {
     name: String,
     sha: String,
 }
@@ -426,12 +428,92 @@ pub struct GraphPanel {
     typing: bool,
     /// Where the cursor was when typing began, to search on from.
     search_from: usize,
-    /// The refs fingerprint the commits were last read at. Nothing the graph
-    /// shows changes until a ref moves, so until then it isn't read again.
-    read_at: Option<String>,
-    /// How many times the commits were read, for tests.
+    /// n found no match below among the commits read, while git has more:
+    /// more are read, and the next match looked for in them.
+    search_on: bool,
+    /// How many commits to read: `COMMIT_LIMIT` at first, then twice as
+    /// many each time the cursor nears the last one read.
+    limit: usize,
+    /// Whether git had more commits than the last read took in.
+    more: bool,
+    /// The refs fingerprint the commits were last asked for at. Nothing the
+    /// graph shows changes until a ref moves, so until then they aren't read
+    /// again.
+    asked_at: Option<String>,
+    /// The read under way on the worker, by its number. Only its result is
+    /// taken: any other is for refs or a limit since replaced.
+    pending: Option<u64>,
+    /// Whether the commits have been read, and shown, at least once.
+    read_once: bool,
+    /// Rows the commits last had on screen, which is how near the last one
+    /// read the cursor gets before more are read.
+    page: usize,
+    /// How many times commits were read and taken in, for tests.
     #[cfg(test)]
     pub reads: usize,
+}
+
+/// What the graph asks the worker to read.
+pub struct Request {
+    /// The refs picked with b, or none for the default ones.
+    pub refs: Vec<String>,
+    pub limit: usize,
+}
+
+/// The commits read for the graph, laid out, ready to show. Read on the
+/// worker, or here for the first read.
+pub struct Loaded {
+    tips: Vec<Tip>,
+    commits: Vec<Commit>,
+    stashes: Vec<Stash>,
+    rows: Vec<Row>,
+    unpushed: HashSet<String>,
+    more: bool,
+}
+
+/// Reads the commits reachable from `refs`, or the default refs if there are
+/// none, up to `limit`, with the stashes made on them.
+pub fn load(repo: &Repo, refs: &[String], limit: usize) -> Result<Loaded> {
+    let refs = if refs.is_empty() {
+        git::default_refs(repo)
+    } else {
+        refs.to_vec()
+    };
+    let shas = git::resolve_all(repo, &refs);
+    let tips: Vec<Tip> = refs
+        .into_iter()
+        .zip(shas)
+        .filter_map(|(name, sha)| Some(Tip { name, sha: sha? }))
+        .collect();
+
+    let names: Vec<String> = tips.iter().map(|tip| tip.name.clone()).collect();
+    let (commits, unpushed, stashes) = if names.is_empty() {
+        (Vec::new(), HashSet::new(), Vec::new())
+    } else {
+        // Three separate git calls, so they run at once.
+        thread::scope(|scope| {
+            let unpushed = scope.spawn(|| git::unpushed(repo, &names));
+            // Without them the graph still shows the history.
+            let stashes = scope.spawn(|| git::stashes(repo).unwrap_or_default());
+            let commits = git::log(repo, &names, limit);
+            let unpushed = unpushed
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("git crashed")));
+            let stashes = stashes.join().unwrap_or_default();
+            Ok::<_, anyhow::Error>((commits?, unpushed?, stashes))
+        })?
+    };
+    let more = commits.len() == limit;
+    let (commits, stashes) = with_stashes(commits, stashes);
+    let rows = layout(&commits);
+    Ok(Loaded {
+        tips,
+        commits,
+        stashes,
+        rows,
+        unpushed,
+        more,
+    })
 }
 
 impl GraphPanel {
@@ -453,7 +535,13 @@ impl GraphPanel {
             search: String::new(),
             typing: false,
             search_from: 0,
-            read_at: None,
+            search_on: false,
+            limit: COMMIT_LIMIT,
+            more: false,
+            asked_at: None,
+            pending: None,
+            read_once: false,
+            page: 0,
             #[cfg(test)]
             reads: 0,
         }
@@ -497,9 +585,14 @@ impl GraphPanel {
     }
 
     /// n and N while searching: the next match down, or up, round past the
-    /// ends.
+    /// ends. Past the last commit read, while git has more, n reads more
+    /// and looks on in them instead.
     fn go_to_match(&mut self, forward: bool) {
         let matches = self.matches();
+        if forward && self.more && !matches.iter().any(|&index| index > self.selected) {
+            self.search_on = true;
+            return;
+        }
         let target = if forward {
             matches
                 .iter()
@@ -520,6 +613,7 @@ impl GraphPanel {
     /// Typing a search: letters go into it, and the cursor jumps to the
     /// first match as it grows. enter or esc stop typing, keeping it.
     fn type_search(&mut self, key: KeyEvent) {
+        self.search_on = false;
         match key.code {
             KeyCode::Enter | KeyCode::Esc => self.typing = false,
             KeyCode::Backspace => {
@@ -543,8 +637,9 @@ impl GraphPanel {
         let matches = self.matches();
         Some(
             match matches.iter().position(|&index| index == self.selected) {
+                _ if self.search_on => format!("looking past the last {}…", self.commits_read()),
                 _ if matches.is_empty() && self.has_more_history() => {
-                    format!("none in the last {COMMIT_LIMIT}")
+                    format!("none in the last {}", self.commits_read())
                 }
                 _ if matches.is_empty() => "none".to_string(),
                 Some(at) => format!("{} of {}", at + 1, matches.len()),
@@ -559,10 +654,19 @@ impl GraphPanel {
         self.stashes.iter().find(|stash| stash.sha == *sha)
     }
 
-    /// Whether git had more commits than the graph reads. The stashes are
-    /// among `commits`, but not among the ones git returned.
+    /// Whether git had more commits than the graph read.
     fn has_more_history(&self) -> bool {
-        self.commits.len() - self.stashes.len() == COMMIT_LIMIT
+        self.more
+    }
+
+    /// Whether more commits are being read, past the last one shown.
+    fn is_reading_more(&self) -> bool {
+        self.pending.is_some() && self.more && self.limit > self.commits_read()
+    }
+
+    /// How many commits were read, not counting the stashes among them.
+    fn commits_read(&self) -> usize {
+        self.commits.len() - self.stashes.len()
     }
 
     fn is_on_stash(&self) -> bool {
@@ -570,6 +674,15 @@ impl GraphPanel {
     }
 
     /// The refs on screen, whether picked or the default view's.
+    /// The commits' titles, top to bottom.
+    #[cfg(test)]
+    pub fn shown_subjects(&self) -> Vec<String> {
+        self.commits
+            .iter()
+            .map(|commit| commit.subject.clone())
+            .collect()
+    }
+
     pub fn shown_refs(&self) -> Vec<String> {
         self.tips.iter().map(|tip| tip.name.clone()).collect()
     }
@@ -578,8 +691,12 @@ impl GraphPanel {
         self.custom_refs.is_empty()
     }
 
+    /// Shows the history of other refs, read here, from the top: as many
+    /// commits as at first.
     pub fn set_refs(&mut self, refs: Vec<String>, branches: &[Branch]) -> Result<()> {
         self.custom_refs = refs;
+        self.limit = COMMIT_LIMIT;
+        self.search_on = false;
         self.expanded.clear();
         self.selected = 0;
         self.selected_file = None;
@@ -678,58 +795,117 @@ impl GraphPanel {
         self.expanded.iter().find(|expanded| expanded.sha == *sha)
     }
 
-    /// Reads the commits again if a ref has moved since they were read, by
-    /// `fingerprint`: staging or restoring files leaves the graph as it was.
-    pub fn refresh_if_moved(&mut self, fingerprint: &str) -> Result<()> {
-        if self.read_at.as_deref() == Some(fingerprint) {
-            return Ok(());
-        }
+    /// Whether a read asked of the worker hasn't come back yet.
+    #[cfg(test)]
+    pub fn is_reading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Whether the commits have been read yet, which the first time happens
+    /// here rather than on the worker, so the graph never starts out empty.
+    pub fn has_read(&self) -> bool {
+        self.read_once
+    }
+
+    /// Forgets the read under way, as when the worker had to be restarted,
+    /// so the next refresh asks for one again.
+    pub fn ask_again(&mut self) {
+        self.pending = None;
+        self.asked_at = None;
+    }
+
+    /// Reads the commits here, waiting for git, as of the refs `fingerprint`.
+    pub fn read_now(&mut self, fingerprint: &str) -> Result<()> {
         self.refresh()?;
-        self.read_at = Some(fingerprint.to_string());
+        self.asked_at = Some(fingerprint.to_string());
         Ok(())
     }
 
+    /// The read to ask the worker for, numbered `id`, if a ref has moved since
+    /// the commits were last asked for, by `fingerprint`: staging or
+    /// restoring files leaves the graph as it was.
+    pub fn ask_if_moved(&mut self, fingerprint: &str, id: u64) -> Option<Request> {
+        if self.asked_at.as_deref() == Some(fingerprint) {
+            return None;
+        }
+        self.asked_at = Some(fingerprint.to_string());
+        Some(self.ask(id))
+    }
+
+    /// The read to ask the worker for, numbered `id`, if the cursor is within
+    /// a page of the last commit read, or a search looks past it, and git has
+    /// more: twice as many.
+    pub fn ask_for_more(&mut self, id: u64) -> Option<Request> {
+        let near_end = self.selected + self.page.max(1) >= self.commits.len();
+        if !self.more || self.pending.is_some() || !(near_end || self.search_on) {
+            return None;
+        }
+        self.limit *= 2;
+        Some(self.ask(id))
+    }
+
+    /// Numbered `id`, this read replaces any under way.
+    fn ask(&mut self, id: u64) -> Request {
+        self.pending = Some(id);
+        Request {
+            refs: self.custom_refs.clone(),
+            limit: self.limit,
+        }
+    }
+
+    /// Takes in a read from the worker, unless another has been asked for
+    /// since. Whether it was taken. Failed, the next refresh asks again.
+    pub fn take(&mut self, id: u64, loaded: Result<Loaded>) -> Result<bool> {
+        if self.pending != Some(id) {
+            return Ok(false);
+        }
+        self.pending = None;
+        match loaded {
+            Ok(loaded) => {
+                self.show(loaded);
+                Ok(true)
+            }
+            Err(error) => {
+                self.asked_at = None;
+                Err(error)
+            }
+        }
+    }
+
+    /// Reads the commits here, waiting for git. Any read under way on the
+    /// worker is for what this replaces, so its result is dropped.
     pub fn refresh(&mut self) -> Result<()> {
+        let loaded = load(&self.repo, &self.custom_refs, self.limit)?;
+        self.pending = None;
+        self.show(loaded);
+        Ok(())
+    }
+
+    /// Shows commits just read, with the cursor on the same commit, or on
+    /// the tip as new commits arrive while it's at the top.
+    fn show(&mut self, loaded: Loaded) {
         #[cfg(test)]
         {
             self.reads += 1;
         }
+        self.read_once = true;
         let selected_sha = self.commits.get(self.selected).map(|c| c.sha.clone());
         // Browsing the top of the chain follows new commits as they arrive.
         // A selected file stays selected, along with the commit it belongs to.
         let follow_tip = self.selected == 0 && !self.is_on_file();
-        let refs = if self.custom_refs.is_empty() {
-            git::default_refs(&self.repo)
-        } else {
-            self.custom_refs.clone()
-        };
-        let shas = git::resolve_all(&self.repo, &refs);
-        self.tips = refs
-            .into_iter()
-            .zip(shas)
-            .filter_map(|(name, sha)| Some(Tip { name, sha: sha? }))
-            .collect();
-
-        let names: Vec<String> = self.tips.iter().map(|tip| tip.name.clone()).collect();
-        let repo = &self.repo;
-        let (commits, unpushed, stashes) = if names.is_empty() {
-            (Vec::new(), HashSet::new(), Vec::new())
-        } else {
-            // Three separate git calls, so they run at once.
-            thread::scope(|scope| {
-                let unpushed = scope.spawn(|| git::unpushed(repo, &names));
-                // Without them the graph still shows the history.
-                let stashes = scope.spawn(|| git::stashes(repo).unwrap_or_default());
-                let commits = git::log(repo, &names, COMMIT_LIMIT);
-                let unpushed = unpushed
-                    .join()
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("git crashed")));
-                let stashes = stashes.join().unwrap_or_default();
-                Ok::<_, anyhow::Error>((commits?, unpushed?, stashes))
-            })?
-        };
-        (self.commits, self.stashes) = with_stashes(commits, stashes);
-        self.rows = layout(&self.commits);
+        let Loaded {
+            tips,
+            commits,
+            stashes,
+            rows,
+            unpushed,
+            more,
+        } = loaded;
+        self.tips = tips;
+        self.commits = commits;
+        self.stashes = stashes;
+        self.rows = rows;
+        self.more = more;
         self.unpushed = self
             .commits
             .iter()
@@ -755,7 +931,10 @@ impl GraphPanel {
         if self.expanded_at(self.selected).is_none() {
             self.selected_file = None;
         }
-        Ok(())
+        // A search looking past the last commit read goes on in the new ones.
+        if std::mem::take(&mut self.search_on) && !self.search.is_empty() {
+            self.go_to_match(true);
+        }
     }
 
     /// Colours the refs and commits, which needs the list of branches: a
@@ -819,6 +998,7 @@ impl GraphPanel {
             }
             KeyCode::Esc if !self.search.is_empty() => {
                 self.search.clear();
+                self.search_on = false;
                 return Action::None;
             }
             KeyCode::Char(' ') => {
@@ -1034,6 +1214,7 @@ impl GraphPanel {
 
         // Opening a drop-down shows as many of its files as fit.
         let height = area.height as usize;
+        self.page = height;
         if self.selected_file.is_none()
             && let Some(expanded) = self.expanded_at(self.selected)
         {
@@ -1055,7 +1236,9 @@ impl GraphPanel {
             })
             .collect();
         let at_end = self.scroll + lines.len() == display.len();
-        if at_end && self.has_more_history() {
+        if at_end && self.is_reading_more() {
+            lines.push(Line::styled("┊ loading…", Style::default().fg(ui::DIM)));
+        } else if at_end && self.has_more_history() {
             lines.push(Line::styled("┊", Style::default().fg(ui::DIM)));
         }
         ui::render_lines(frame, area, lines);
@@ -1228,6 +1411,7 @@ fn drawn_width(glyphs: &[Glyph]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_repo::TestRepo;
 
     fn commit(sha: &str, parents: &[&str]) -> Commit {
         Commit {
@@ -1276,15 +1460,101 @@ mod tests {
     }
 
     #[test]
-    fn a_full_history_has_more_with_stashes_shown_too() {
-        let commits: Vec<Commit> = (0..COMMIT_LIMIT)
-            .map(|i| commit(&i.to_string(), &[&(i + 1).to_string()]))
-            .collect();
-        let mut graph = GraphPanel::new(&Repo::nowhere());
-        (graph.commits, graph.stashes) = with_stashes(commits, vec![stash("s0", "3")]);
-        assert!(graph.has_more_history());
-        graph.commits.pop();
-        assert!(!graph.has_more_history());
+    fn a_read_that_fills_its_limit_has_more_with_stashes_shown_too() {
+        let repo = TestRepo::with_history();
+        repo.write("README.md", "stashed\n");
+        repo.git(&["stash", "-q"]);
+        // main has three commits, and a stash is made on its tip.
+        let refs = ["main".to_string()];
+        let loaded = load(&repo, &refs, 2).unwrap();
+        assert!(loaded.more && loaded.commits.len() == 3 && loaded.stashes.len() == 1);
+        // A read that stops short of its limit has all of it.
+        assert!(!load(&repo, &refs, 4).unwrap().more);
+    }
+
+    /// A graph of main's history, read two commits at a time at first.
+    fn graph_reading_two(repo: &TestRepo) -> GraphPanel {
+        let mut graph = GraphPanel::new(repo);
+        graph.custom_refs = vec!["main".to_string()];
+        graph.limit = 2;
+        graph.page = 1;
+        graph.refresh().unwrap();
+        graph
+    }
+
+    #[test]
+    fn nearing_the_last_commit_read_asks_for_twice_as_many() {
+        let repo = TestRepo::with_history();
+        let mut graph = graph_reading_two(&repo);
+        assert!(graph.has_more_history() && graph.commits.len() == 2);
+        // Far from the end, nothing more is asked for.
+        assert!(graph.ask_for_more(1).is_none());
+        // On the last commit read, it is, once, while it's being read.
+        graph.select_commit(1);
+        let sha = graph.selected_sha().unwrap().to_string();
+        let request = graph.ask_for_more(2).unwrap();
+        assert_eq!(
+            (request.refs.as_slice(), request.limit),
+            (&graph.custom_refs[..], 4)
+        );
+        assert!(graph.is_reading_more() && graph.ask_for_more(3).is_none());
+        // It reads the rest, which is all there is, with the cursor where it was.
+        let loaded = load(&repo, &request.refs, request.limit);
+        assert!(graph.take(2, loaded).unwrap());
+        assert!(!graph.has_more_history() && !graph.is_reading());
+        assert_eq!(graph.commits.len(), 3);
+        assert_eq!(graph.selected_sha(), Some(sha.as_str()));
+        assert!(graph.ask_for_more(4).is_none());
+    }
+
+    #[test]
+    fn n_past_the_last_match_read_looks_on_in_more_commits() {
+        let repo = TestRepo::with_history();
+        let mut graph = graph_reading_two(&repo);
+        graph.page = 0;
+        // "First" is main's first commit, past the two read.
+        graph.search = "First".to_string();
+        assert_eq!(graph.search_note().as_deref(), Some("none in the last 2"));
+        graph.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        assert_eq!(graph.selected, 0, "it doesn't go round to the top");
+        assert_eq!(
+            graph.search_note().as_deref(),
+            Some("looking past the last 2…")
+        );
+        let request = graph.ask_for_more(1).unwrap();
+        let loaded = load(&repo, &request.refs, request.limit);
+        assert!(graph.take(1, loaded).unwrap());
+        assert_eq!(graph.commits[graph.selected].subject, "First");
+        assert_eq!(graph.search_note().as_deref(), Some("1 of 1"));
+    }
+
+    #[test]
+    fn a_read_asked_for_before_another_is_dropped() {
+        let repo = TestRepo::with_history();
+        let mut graph = graph_reading_two(&repo);
+        graph.select_commit(1);
+        let older = graph.ask_for_more(1).unwrap();
+        // Picking other refs reads them here, which makes the read under way
+        // pointless.
+        graph.set_refs(vec!["feature".to_string()], &[]).unwrap();
+        let loaded = load(&repo, &older.refs, older.limit);
+        assert!(!graph.take(1, loaded).unwrap());
+        assert_eq!(graph.shown_refs(), ["feature"]);
+        // And they're read from the top, as many as at first.
+        assert_eq!(graph.limit, COMMIT_LIMIT);
+    }
+
+    #[test]
+    fn a_read_only_happens_once_a_ref_has_moved() {
+        let repo = TestRepo::with_history();
+        let mut graph = GraphPanel::new(&repo);
+        assert!(!graph.has_read());
+        graph.read_now("before").unwrap();
+        assert!(graph.has_read() && graph.ask_if_moved("before", 1).is_none());
+        assert!(graph.ask_if_moved("after", 2).is_some());
+        // A failed read is asked for again on the next refresh.
+        assert!(graph.take(2, Err(anyhow::anyhow!("git failed"))).is_err());
+        assert!(graph.ask_if_moved("after", 3).is_some());
     }
 
     #[test]
