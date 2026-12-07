@@ -351,7 +351,13 @@
 <text x="32.8" y="131.6" fill="#ffffff" font-weight="bold" textLength="49.2" lengthAdjust="spacingAndGlyphs">cli.py</text>
 <rect x="82.0" y="119" width="73.8" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
 <text x="98.4" y="131.6" fill="#666666" font-weight="bold" textLength="57.4" lengthAdjust="spacingAndGlyphs">skycast</text>
-<rect x="155.8" y="119" width="820.0" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<rect x="155.8" y="119" width="16.4" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<rect x="172.2" y="119" width="16.4" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<text x="172.2" y="131.6" fill="#b5bd68" font-weight="bold" textLength="16.4" lengthAdjust="spacingAndGlyphs">+1</text>
+<rect x="188.6" y="119" width="8.2" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<rect x="196.8" y="119" width="16.4" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<text x="196.8" y="131.6" fill="#cc6666" font-weight="bold" textLength="16.4" lengthAdjust="spacingAndGlyphs">−1</text>
+<rect x="213.2" y="119" width="762.6" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
 <line x1="979.9" y1="127.5" x2="979.9" y2="119.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="979.9" y1="127.5" x2="979.9" y2="136.0" stroke="#8abeb7" stroke-width="1.2"/>
 <line x1="4.1" y1="144.5" x2="4.1" y2="136.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="4.1" y1="144.5" x2="4.1" y2="153.0" stroke="#8abeb7" stroke-width="1.2"/>
 <text x="8.2" y="148.6" fill="#666666" font-weight="bold" textLength="57.4" lengthAdjust="spacingAndGlyphs">Changes</text>
@@ -424,6 +430,7 @@
 <text x="16.4" y="165.6" fill="#e2c08d" textLength="8.2" lengthAdjust="spacingAndGlyphs">M</text>
 <text x="32.8" y="165.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">api.py</text>
 <text x="98.4" y="165.6" fill="#666666" textLength="57.4" lengthAdjust="spacingAndGlyphs">skycast</text>
+<text x="172.2" y="165.6" fill="#b5bd68" textLength="16.4" lengthAdjust="spacingAndGlyphs">+2</text>
 <line x1="192.7" y1="161.5" x2="192.7" y2="153.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="192.7" y1="161.5" x2="192.7" y2="170.0" stroke="#8abeb7" stroke-width="1.2"/>
 <text x="196.8" y="165.6" fill="#ffffff" textLength="16.4" lengthAdjust="spacingAndGlyphs">On</text>
 <text x="221.4" y="165.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">branch</text>
@@ -433,6 +440,7 @@
 <line x1="4.1" y1="178.5" x2="4.1" y2="170.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="4.1" y1="178.5" x2="4.1" y2="187.0" stroke="#8abeb7" stroke-width="1.2"/>
 <text x="16.4" y="182.6" fill="#73c991" textLength="8.2" lengthAdjust="spacingAndGlyphs">?</text>
 <text x="32.8" y="182.6" fill="#ffffff" textLength="65.6" lengthAdjust="spacingAndGlyphs">NOTES.md</text>
+<text x="114.8" y="182.6" fill="#b5bd68" textLength="16.4" lengthAdjust="spacingAndGlyphs">+1</text>
 <line x1="192.7" y1="178.5" x2="192.7" y2="170.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="192.7" y1="178.5" x2="192.7" y2="187.0" stroke="#8abeb7" stroke-width="1.2"/>
 <text x="196.8" y="182.6" fill="#ffffff" textLength="32.8" lengthAdjust="spacingAndGlyphs">Your</text>
 <text x="237.8" y="182.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">branch</text>

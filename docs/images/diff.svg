@@ -268,9 +268,14 @@
 <text x="16.4" y="131.6" fill="#e2c08d" textLength="8.2" lengthAdjust="spacingAndGlyphs">M</text>
 <rect x="32.8" y="119" width="49.2" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
 <text x="32.8" y="131.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">cli.py</text>
-<rect x="82.0" y="119" width="73.8" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
-<text x="98.4" y="131.6" fill="#666666" textLength="57.4" lengthAdjust="spacingAndGlyphs">skycast</text>
-<rect x="155.8" y="119" width="32.8" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<rect x="82.0" y="119" width="49.2" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<text x="98.4" y="131.6" fill="#666666" textLength="32.8" lengthAdjust="spacingAndGlyphs">sky…</text>
+<rect x="131.2" y="119" width="16.4" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<rect x="147.6" y="119" width="16.4" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<text x="147.6" y="131.6" fill="#b5bd68" textLength="16.4" lengthAdjust="spacingAndGlyphs">+1</text>
+<rect x="164.0" y="119" width="8.2" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<rect x="172.2" y="119" width="16.4" height="17" fill="#3a3a3a" shape-rendering="crispEdges"/>
+<text x="172.2" y="131.6" fill="#cc6666" textLength="16.4" lengthAdjust="spacingAndGlyphs">−1</text>
 <line x1="192.7" y1="127.5" x2="192.7" y2="119.0" stroke="#666666" stroke-width="1.2"/><line x1="192.7" y1="127.5" x2="192.7" y2="136.0" stroke="#666666" stroke-width="1.2"/>
 <line x1="200.9" y1="127.5" x2="200.9" y2="119.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="200.9" y1="127.5" x2="200.9" y2="136.0" stroke="#8abeb7" stroke-width="1.2"/>
 <rect x="205.0" y="119" width="82.0" height="17" fill="#3a1e22" shape-rendering="crispEdges"/>
@@ -383,7 +388,9 @@
 <line x1="4.1" y1="161.5" x2="4.1" y2="153.0" stroke="#666666" stroke-width="1.2"/><line x1="4.1" y1="161.5" x2="4.1" y2="170.0" stroke="#666666" stroke-width="1.2"/>
 <text x="16.4" y="165.6" fill="#e2c08d" textLength="8.2" lengthAdjust="spacingAndGlyphs">M</text>
 <text x="32.8" y="165.6" fill="#ffffff" textLength="49.2" lengthAdjust="spacingAndGlyphs">api.py</text>
-<text x="98.4" y="165.6" fill="#666666" textLength="57.4" lengthAdjust="spacingAndGlyphs">skycast</text>
+<text x="98.4" y="165.6" fill="#666666" textLength="32.8" lengthAdjust="spacingAndGlyphs">sky…</text>
+<text x="147.6" y="165.6" fill="#b5bd68" textLength="16.4" lengthAdjust="spacingAndGlyphs">+2</text>
+<text x="172.2" y="165.6" fill="#cc6666" textLength="16.4" lengthAdjust="spacingAndGlyphs">−2</text>
 <line x1="192.7" y1="161.5" x2="192.7" y2="153.0" stroke="#666666" stroke-width="1.2"/><line x1="192.7" y1="161.5" x2="192.7" y2="170.0" stroke="#666666" stroke-width="1.2"/>
 <line x1="200.9" y1="161.5" x2="200.9" y2="153.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="200.9" y1="161.5" x2="200.9" y2="170.0" stroke="#8abeb7" stroke-width="1.2"/>
 <rect x="205.0" y="153" width="754.4" height="17" fill="#1f1f1f" shape-rendering="crispEdges"/>
@@ -392,6 +399,7 @@
 <line x1="4.1" y1="178.5" x2="4.1" y2="170.0" stroke="#666666" stroke-width="1.2"/><line x1="4.1" y1="178.5" x2="4.1" y2="187.0" stroke="#666666" stroke-width="1.2"/>
 <text x="16.4" y="182.6" fill="#73c991" textLength="8.2" lengthAdjust="spacingAndGlyphs">?</text>
 <text x="32.8" y="182.6" fill="#ffffff" textLength="65.6" lengthAdjust="spacingAndGlyphs">NOTES.md</text>
+<text x="114.8" y="182.6" fill="#b5bd68" textLength="16.4" lengthAdjust="spacingAndGlyphs">+1</text>
 <line x1="192.7" y1="178.5" x2="192.7" y2="170.0" stroke="#666666" stroke-width="1.2"/><line x1="192.7" y1="178.5" x2="192.7" y2="187.0" stroke="#666666" stroke-width="1.2"/>
 <line x1="200.9" y1="178.5" x2="200.9" y2="170.0" stroke="#8abeb7" stroke-width="1.2"/><line x1="200.9" y1="178.5" x2="200.9" y2="187.0" stroke="#8abeb7" stroke-width="1.2"/>
 <rect x="205.0" y="170" width="754.4" height="17" fill="#1f1f1f" shape-rendering="crispEdges"/>
@@ -770,8 +778,9 @@
 <text x="762.6" y="573.6" fill="#ffffff" textLength="16.4" lengthAdjust="spacingAndGlyphs">in</text>
 <text x="787.2" y="573.6" fill="#ffffff" textLength="32.8" lengthAdjust="spacingAndGlyphs">nvim</text>
 <text x="828.2" y="573.6" fill="#666666" textLength="8.2" lengthAdjust="spacingAndGlyphs">·</text>
-<text x="844.6" y="573.6" fill="#f0c674" textLength="24.6" lengthAdjust="spacingAndGlyphs">esc</text>
-<text x="877.4" y="573.6" fill="#ffffff" textLength="32.8" lengthAdjust="spacingAndGlyphs">back</text>
-<line x1="938.9" y1="569.5" x2="938.9" y2="561.0" stroke="#666666" stroke-width="1.2"/><line x1="938.9" y1="569.5" x2="938.9" y2="578.0" stroke="#666666" stroke-width="1.2"/>
-<text x="967.6" y="573.6" fill="#f0c674" textLength="8.2" lengthAdjust="spacingAndGlyphs">:</text>
+<text x="844.6" y="573.6" fill="#f0c674" textLength="16.4" lengthAdjust="spacingAndGlyphs">gP</text>
+<text x="869.2" y="573.6" fill="#ffffff" textLength="32.8" lengthAdjust="spacingAndGlyphs">push</text>
+<text x="910.2" y="573.6" fill="#ffffff" textLength="8.2" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="926.6" y="573.6" fill="#666666" textLength="8.2" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="943.0" y="573.6" fill="#f0c674" textLength="24.6" lengthAdjust="spacingAndGlyphs">esc</text>
 </g></svg>
