@@ -158,6 +158,8 @@ pub struct OutputPopup {
     /// gclic's own advice, after the command's output, which is then dimmed
     /// to set the two apart.
     advice: Option<Advice>,
+    /// Lines styled already, shown instead of `lines`, as the command log's.
+    styled: Option<Vec<Line<'static>>>,
     scroll: ui::Scroll,
 }
 
@@ -180,7 +182,21 @@ impl OutputPopup {
             lines,
             failed,
             advice,
+            styled: None,
             scroll: ui::Scroll::default(),
+        }
+    }
+
+    /// Lines gclic made, rather than a command's, opened at the end, where
+    /// the newest are.
+    pub fn of_lines(title: &str, lines: Vec<Line<'static>>) -> OutputPopup {
+        OutputPopup {
+            title: format!(" {title} "),
+            lines: Vec::new(),
+            failed: false,
+            advice: None,
+            styled: Some(lines),
+            scroll: ui::Scroll::at_end(),
         }
     }
 
@@ -201,6 +217,9 @@ impl OutputPopup {
 
     /// The lines to show: the output, and after it any advice.
     fn shown_lines(&self) -> Vec<Line<'static>> {
+        if let Some(styled) = &self.styled {
+            return styled.clone();
+        }
         let Some(advice) = &self.advice else {
             return self.lines.iter().map(|line| ansi_line(line)).collect();
         };

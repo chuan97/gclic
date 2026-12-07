@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
+use crate::command_log;
+
 /// A repo gclic works in: every git call runs in its root, whatever the
 /// process's working directory, so two repos, or a repo and a test, never get
 /// in each other's way.
@@ -240,9 +242,26 @@ fn run(repo: &Repo, args: &[&str]) -> Result<String> {
     output(&mut repo.command(args))
 }
 
-/// Runs a command for what it does, not what it prints.
+/// Runs a command for what it does, not what it prints: one that changes
+/// the repo, which `:commandlog` keeps.
 fn run_ok(repo: &Repo, args: &[&str]) -> Result<()> {
-    run(repo, args).map(|_| ())
+    let result = run(repo, args).map(|_| ());
+    keep(repo, args, &result);
+    result
+}
+
+/// Keeps a command that changed the repo, and how it went, for `:commandlog`.
+fn keep<T>(repo: &Repo, args: &[&str], result: &Result<T>) {
+    let error = result.as_ref().err().map(|error| error.to_string());
+    command_log::record_git(Some(&repo.root), args, error);
+}
+
+/// `run_with_input` for a command that changes the repo, which
+/// `:commandlog` keeps.
+fn write_with_input(repo: &Repo, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
+    let result = run_with_input(repo, args, input);
+    keep(repo, args, &result);
+    result
 }
 
 /// Like `run`, but returns None instead of an error when the command fails.
@@ -269,13 +288,26 @@ pub fn config_bool(repo: &Repo, key: &str) -> Option<bool> {
 
 /// Sets a setting in `.git/config`, or with None, removes it.
 pub fn set_local_config(repo: &Repo, key: &str, value: Option<&str>) -> Result<()> {
-    set_config(|args| repo.command(args), "--local", key, value)
+    set_config(|args| repo.command(args), "--local", key, value)?;
+    let args = config_args("--local", key, value);
+    command_log::record_git(Some(&repo.root), &args, None);
+    Ok(())
+}
+
+/// What `set_config` runs, for the log.
+fn config_args<'a>(scope: &'a str, key: &'a str, value: Option<&'a str>) -> Vec<&'a str> {
+    match value {
+        Some(value) => vec!["config", scope, key, value],
+        None => vec!["config", scope, "--unset", key],
+    }
 }
 
 /// Sets a setting in the user's own git config, for every repo, or with
 /// None, removes it.
 pub fn set_global_config(key: &str, value: Option<&str>) -> Result<()> {
-    set_config(command, "--global", key, value)
+    set_config(command, "--global", key, value)?;
+    command_log::record_git(None, &config_args("--global", key, value), None);
+    Ok(())
 }
 
 fn set_config(
@@ -384,13 +416,17 @@ pub fn background_fetch(repo: &Repo, remotes: &[String]) -> Result<()> {
         .args(remotes)
         .env("GCM_INTERACTIVE", "never");
     no_prompts(repo, &mut fetch);
-    output(&mut fetch).map(|_| ()).map_err(|error| {
+    let result = output(&mut fetch).map(|_| ()).map_err(|error| {
         let error = error.to_string();
         anyhow!(
             "{}",
             error.lines().next().unwrap_or("git fetch failed").trim()
         )
-    })
+    });
+    let mut args = vec!["fetch", "--quiet", "--no-write-fetch-head", "--multiple"];
+    args.extend(remotes.iter().map(String::as_str));
+    keep(repo, &args, &result);
+    result
 }
 
 /// How git runs SSH: the user's own setting if they have one.
@@ -554,7 +590,7 @@ fn apply(repo: &Repo, patch: &str, options: &[&str]) -> Result<()> {
     let mut args = vec!["apply", "--whitespace=nowarn"];
     args.extend(options);
     args.push("-");
-    run_with_input(repo, &args, patch.as_bytes()).map(|_| ())
+    write_with_input(repo, &args, patch.as_bytes()).map(|_| ())
 }
 
 /// Runs git with `input` on its standard input, returning what it printed,
@@ -596,13 +632,13 @@ pub fn index_entries(repo: &Repo, paths: &[String]) -> Result<String> {
 /// path's entries go, then the saved ones come back.
 pub fn set_index_entries(repo: &Repo, paths: &[String], entries: &str) -> Result<()> {
     let listed: String = paths.iter().map(|path| format!("{path}\0")).collect();
-    run_with_input(
+    write_with_input(
         repo,
         &["update-index", "-z", "--force-remove", "--stdin"],
         listed.as_bytes(),
     )?;
     if !entries.is_empty() {
-        run_with_input(
+        write_with_input(
             repo,
             &["update-index", "-z", "--index-info"],
             entries.as_bytes(),
@@ -626,7 +662,7 @@ pub fn save_files(repo: &Repo, paths: &[String]) -> Result<Vec<Option<String>>> 
     let mut blobs = std::collections::HashMap::new();
     if !listed.is_empty() {
         let input: String = listed.iter().map(|path| format!("{path}\n")).collect();
-        let printed = run_with_input(
+        let printed = write_with_input(
             repo,
             &["hash-object", "-w", "--no-filters", "--stdin-paths"],
             input.as_bytes(),
@@ -640,9 +676,14 @@ pub fn save_files(repo: &Repo, paths: &[String]) -> Result<Vec<Option<String>>> 
     for path in odd {
         blobs.insert(
             path,
-            run(repo, &["hash-object", "-w", "--no-filters", "--", path])?
-                .trim()
-                .to_string(),
+            write_with_input(
+                repo,
+                &["hash-object", "-w", "--no-filters", "--", path],
+                &[],
+            )
+            .map(|printed| String::from_utf8_lossy(&printed).into_owned())?
+            .trim()
+            .to_string(),
         );
     }
     Ok(paths.iter().map(|path| blobs.get(path).cloned()).collect())
@@ -650,6 +691,15 @@ pub fn save_files(repo: &Repo, paths: &[String]) -> Result<Vec<Option<String>>> 
 
 /// Puts back a file `save_file` kept, or with None, removes it.
 pub fn restore_file(repo: &Repo, path: &str, saved: Option<&str>) -> Result<()> {
+    let result = put_back(repo, path, saved);
+    // gclic writes the file itself, rather than git, which the log says.
+    let done = if saved.is_some() { "wrote" } else { "removed" };
+    let error = result.as_ref().err().map(|error| error.to_string());
+    command_log::record(Some(&repo.root), format!("gclic {done} {path}"), error);
+    result
+}
+
+fn put_back(repo: &Repo, path: &str, saved: Option<&str>) -> Result<()> {
     let file = repo.file(path);
     match saved {
         Some(blob) => {
