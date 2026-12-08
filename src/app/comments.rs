@@ -184,7 +184,7 @@ impl App {
         if self.tab == Tab::Review {
             self.go_to_tab(Tab::Repo);
         }
-        self.saved_views[Tab::Review as usize] = None;
+        self.saved_review = None;
         self.review_list = ReviewList::new();
     }
 }

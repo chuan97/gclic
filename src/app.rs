@@ -209,13 +209,21 @@ enum Pane {
     Review,
 }
 
-/// The views. Repo is the panes; Compare shows how two refs differ; Review
-/// lists the comments written on diffs, and only shows while there are some.
-#[derive(Clone, Copy, PartialEq)]
+/// The views. Repo is the panes; each Compare shows how two refs differ, or
+/// a stash, by its place among the comparisons open, and one shows empty
+/// while none are; Review lists the comments written on diffs, and only shows
+/// while there are some.
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Tab {
     Repo,
-    Compare,
+    Compare(usize),
     Review,
+}
+
+/// A comparison open on its own tab, with that tab's view while another shows.
+struct Comparison {
+    panel: ComparePanel,
+    saved: Option<View>,
 }
 
 /// The right-hand side: a diff or a commit's details, never both. Each stays
@@ -243,7 +251,7 @@ impl View {
     fn fresh(tab: Tab) -> View {
         let pane = match tab {
             Tab::Repo => Pane::Changes,
-            Tab::Compare => Pane::Compare,
+            Tab::Compare(_) => Pane::Compare,
             Tab::Review => Pane::Review,
         };
         View {
@@ -300,13 +308,15 @@ pub struct App {
     tab: Tab,
     /// The showing tab's focus and preview.
     view: View,
-    /// The tabs not showing, by `Tab`, each put aside until it shows again.
-    /// None for a tab that opens fresh.
-    saved_views: [Option<View>; 3],
+    /// The Repo and Review tabs while not showing, each put aside until it
+    /// shows again. None for a tab that opens fresh. Comparisons keep theirs.
+    saved_repo: Option<View>,
+    saved_review: Option<View>,
     branches: BranchesPanel,
     staging: StagingPanel,
     graph: GraphPanel,
-    compare: Option<ComparePanel>,
+    /// The comparisons open, in their tabs' order.
+    compares: Vec<Comparison>,
     /// Comments on diffs' lines, for whoever made the changes.
     review: Review,
     review_list: ReviewList,
@@ -408,13 +418,14 @@ impl App {
             },
             tab: Tab::Repo,
             view: View::fresh(Tab::Repo),
-            saved_views: [None, None, None],
+            saved_repo: None,
+            saved_review: None,
             review: Review::default(),
             review_list: ReviewList::new(),
             branches: BranchesPanel::new(&repo),
             staging: StagingPanel::new(&repo),
             graph: GraphPanel::new(&repo),
-            compare: None,
+            compares: Vec::new(),
             split: None,
             whole: false,
             modal: Modal::None,
@@ -667,9 +678,7 @@ impl App {
             KeyCode::Char('?') => self.modal = Modal::Help(HelpPopup::new(self.help_section())),
             KeyCode::Char(':') => self.modal = Modal::Command(String::new()),
             KeyCode::Char('o') => self.open_in_editor(),
-            KeyCode::Char('r') if self.tab == Tab::Compare && self.compare.is_some() => {
-                self.swap_compare()
-            }
+            KeyCode::Char('r') if self.compare().is_some() => self.swap_compare(),
             KeyCode::Tab => self.cycle_tab(true),
             KeyCode::BackTab => self.cycle_tab(false),
             KeyCode::Char('e') if self.view.diff().is_some() => self.toggle_whole_files(),
@@ -732,7 +741,7 @@ impl App {
         // comparison, after asking, or goes back to the stashes.
         } else if self.view.has_preview() {
             self.close_preview();
-        } else if self.view.pane == Pane::Compare && self.compare.is_none() {
+        } else if self.view.pane == Pane::Compare && self.compare().is_none() {
             self.go_to_tab(Tab::Repo);
         } else {
             self.send_to_focused_panel(KeyEvent::from(KeyCode::Esc));
@@ -760,7 +769,7 @@ impl App {
                 Pane::Branches => self.branches.handle_key(key),
                 Pane::Changes => self.staging.handle_key(key),
                 Pane::Graph => self.graph.handle_key(key),
-                Pane::Compare => match &mut self.compare {
+                Pane::Compare => match self.compare_mut() {
                     Some(compare) => compare.handle_key(key),
                     None => Action::None,
                 },
@@ -811,11 +820,12 @@ impl App {
                     self.show_details(details);
                 }
             }
-            // Closing a comparison goes back to the Repo tab, as esc does.
+            // Closing a comparison goes on to the next, or back to the Repo
+            // tab after the last.
             Action::CloseCompare => self.modal = Modal::Confirm(Confirm::CloseCompare),
             Action::Stash(action, stash) => self.act_on_stash(action, stash),
             Action::CloseStash => {
-                self.close_compare();
+                self.close_current_compare();
                 self.open_stash_picker();
             }
             Action::Compare(a, b) => self.start_compare(a, b),
@@ -835,7 +845,7 @@ impl App {
     }
 
     fn swap_compare(&mut self) {
-        if let Some(compare) = &mut self.compare {
+        if let Some(compare) = self.compare_mut() {
             let action = compare.swap();
             self.apply(action);
             // A read under way was of the other way round.
@@ -849,7 +859,7 @@ impl App {
         // By the tab showing: a comparison kept on the Compare tab mustn't
         // take over h and l on the Repo tab.
         let order = match self.tab {
-            Tab::Compare => vec![Pane::Compare],
+            Tab::Compare(_) => vec![Pane::Compare],
             Tab::Review => vec![Pane::Review],
             Tab::Repo => vec![Pane::Branches, Pane::Changes, Pane::Graph],
         };
@@ -878,28 +888,73 @@ impl App {
         self.view.pane = pane;
     }
 
-    /// Shows how `a` and `b` differ on the Compare tab, replacing any
-    /// comparison already there.
+    /// Shows how `a` and `b` differ on a Compare tab of its own, or goes to
+    /// the one already open for them.
     fn start_compare(&mut self, a: String, b: String) {
+        if let Some((index, reversed)) = self.find_compare(|c| c.compares(&a, &b)) {
+            return self.go_to_compare(index, reversed);
+        }
         match ComparePanel::new(&self.repo, a, b) {
             Ok(compare) => self.show_compare(compare),
             Err(error) => self.modal = Modal::Error(error.to_string()),
         }
     }
 
-    /// Puts a comparison, or a stash, on the Compare tab, replacing what was
-    /// there, and goes to it, with its first file's diff.
-    fn show_compare(&mut self, compare: ComparePanel) {
-        self.go_to_tab(Tab::Compare);
-        // Whatever was open on the right belonged to the old comparison.
-        self.close_preview();
-        self.view.zoomed = false;
+    /// The comparison open that `matches`, by its place, and whether it goes
+    /// the other way round.
+    fn find_compare(
+        &self,
+        matches: impl Fn(&ComparePanel) -> Option<bool>,
+    ) -> Option<(usize, bool)> {
+        self.compares
+            .iter()
+            .enumerate()
+            .find_map(|(index, c)| matches(&c.panel).map(|reversed| (index, reversed)))
+    }
+
+    /// Goes to the comparison open at `index`, swapped round if `reversed`,
+    /// as asked for again.
+    fn go_to_compare(&mut self, index: usize, reversed: bool) {
+        self.go_to_tab(Tab::Compare(index));
+        if reversed {
+            self.swap_compare();
+        }
+        self.ask_for_reads();
+    }
+
+    /// Puts a comparison, or a stash, on a tab of its own, after the
+    /// comparison showing or else after the last, and goes to it, with its
+    /// first file's diff. A stash already open is gone to instead.
+    fn show_compare(&mut self, mut compare: ComparePanel) {
+        if let Some(stash) = compare.stash_shown()
+            && let Some((index, _)) = self.find_compare(|c| {
+                c.stash_shown()
+                    .is_some_and(|s| s.sha == stash.sha)
+                    .then_some(false)
+            })
+        {
+            return self.go_to_compare(index, false);
+        }
+        let at = match self.tab {
+            Tab::Compare(index) if index < self.compares.len() => index + 1,
+            _ => self.compares.len(),
+        };
         let first = compare.selected_source();
-        self.compare = Some(compare);
         // Just read, as of the refs the last refresh saw. If they've moved
         // since, the next refresh reads it again.
-        if let Some(compare) = &mut self.compare {
-            compare.read_at(&self.refs_fingerprint);
+        compare.read_at(&self.refs_fingerprint);
+        self.compares.insert(
+            at,
+            Comparison {
+                panel: compare,
+                saved: None,
+            },
+        );
+        // The empty Compare tab, if showing, becomes this one.
+        if self.tab == Tab::Compare(at) {
+            self.view = View::fresh(self.tab);
+        } else {
+            self.go_to_tab(Tab::Compare(at));
         }
         self.focus_left(Pane::Compare);
         // The first file's diff shows beside the list at once, where there's
@@ -909,16 +964,60 @@ impl App {
         }
     }
 
-    /// Closing a comparison goes back to the Repo tab, as esc does elsewhere.
-    /// From the Repo tab, as when popping the stash shown, the Repo tab stays
-    /// as it is. Either way the Compare tab opens empty next time, without
-    /// the old comparison's diff.
-    fn close_compare(&mut self) {
-        self.compare = None;
-        if self.tab == Tab::Compare {
-            self.go_to_tab(Tab::Repo);
+    /// The comparison on the tab showing, if any.
+    fn compare(&self) -> Option<&ComparePanel> {
+        match self.tab {
+            Tab::Compare(index) => self.compares.get(index).map(|c| &c.panel),
+            _ => None,
         }
-        self.saved_views[Tab::Compare as usize] = None;
+    }
+
+    fn compare_mut(&mut self) -> Option<&mut ComparePanel> {
+        match self.tab {
+            Tab::Compare(index) => self.compares.get_mut(index).map(|c| &mut c.panel),
+            _ => None,
+        }
+    }
+
+    /// Closes the comparison showing, as esc does.
+    fn close_current_compare(&mut self) {
+        if let Tab::Compare(index) = self.tab {
+            self.close_compare(index);
+        }
+    }
+
+    /// Closes the comparison at `index`. Showing, the next one shows in its
+    /// place, or after the last the one before it, or the Repo tab after the
+    /// only one. Otherwise, as when popping the stash shown from the Repo
+    /// tab, the tab showing stays as it is.
+    fn close_compare(&mut self, index: usize) {
+        if index >= self.compares.len() {
+            return;
+        }
+        self.compares.remove(index);
+        match self.tab {
+            Tab::Compare(showing) if showing == index => {
+                let next = if index < self.compares.len() {
+                    Some(index)
+                } else {
+                    index.checked_sub(1)
+                };
+                // Its view goes with it, rather than being put aside.
+                self.tab = match next {
+                    Some(next) => Tab::Compare(next),
+                    None => Tab::Repo,
+                };
+                let saved = match next {
+                    Some(next) => self.compares[next].saved.take(),
+                    None => self.saved_repo.take(),
+                };
+                self.view = saved.unwrap_or_else(|| View::fresh(self.tab));
+                self.sync_whole();
+                self.ask_for_reads();
+            }
+            Tab::Compare(showing) if showing > index => self.tab = Tab::Compare(showing - 1),
+            _ => {}
+        }
     }
 
     /// Switches every diff between the whole file and just the changes. It
@@ -942,9 +1041,11 @@ impl App {
         }
     }
 
-    /// The tabs `tab` goes through: Review only while there are comments.
+    /// The tabs `tab` goes through: a comparison's each, or one empty while
+    /// there are none, and Review only while there are comments.
     fn tabs(&self) -> Vec<Tab> {
-        let mut tabs = vec![Tab::Repo, Tab::Compare];
+        let mut tabs = vec![Tab::Repo];
+        tabs.extend((0..self.compares.len().max(1)).map(Tab::Compare));
         if !self.review.is_empty() {
             tabs.push(Tab::Review);
         }
@@ -963,6 +1064,16 @@ impl App {
         tabs[next]
     }
 
+    /// Where `tab` keeps its view while another shows. None for the empty
+    /// Compare tab, which opens fresh each time.
+    fn saved_view(&mut self, tab: Tab) -> Option<&mut Option<View>> {
+        match tab {
+            Tab::Repo => Some(&mut self.saved_repo),
+            Tab::Review => Some(&mut self.saved_review),
+            Tab::Compare(index) => self.compares.get_mut(index).map(|c| &mut c.saved),
+        }
+    }
+
     fn cycle_tab(&mut self, forward: bool) {
         self.go_to_tab(self.next_tab(forward));
     }
@@ -972,13 +1083,26 @@ impl App {
         if tab == self.tab {
             return;
         }
-        let view = self.saved_views[tab as usize]
-            .take()
+        let view = self
+            .saved_view(tab)
+            .and_then(Option::take)
             .unwrap_or_else(|| View::fresh(tab));
         let showing = std::mem::replace(&mut self.view, view);
-        self.saved_views[self.tab as usize] = Some(showing);
+        if let Some(saved) = self.saved_view(self.tab) {
+            *saved = Some(showing);
+        }
+        // A read under way for the comparison left would be replaced on the
+        // worker by the next one's, so it's asked for again when it shows.
+        if let Some(compare) = self.compare_mut() {
+            compare.drop_pending();
+        }
         self.tab = tab;
         self.sync_whole();
+        // Only the comparison showing is kept current, so one shown again
+        // catches up on what's moved meanwhile.
+        if matches!(tab, Tab::Compare(_)) {
+            self.ask_for_reads();
+        }
         // The Review tab opens on its selected comment's line.
         if tab == Tab::Review && self.view.diff().is_none() {
             self.show_selected_comment();

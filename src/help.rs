@@ -28,7 +28,7 @@ const LEFT: &[Section] = &[
             ("o", "open the file in your editor, at the line"),
             ("z", "zoom the diff or details"),
             ("gp gP", "pull (fast-forward only), push the branch"),
-            ("tab", "next tab: Repo, Compare, Review"),
+            ("tab", "next tab: Repo, comparisons, Review"),
             (":", "a command; tab completes its name"),
             ("?", "this help"),
             ("q ctrl-c", "quit, after asking; ctrl-c stops a :git first"),
@@ -94,9 +94,9 @@ const RIGHT: &[Section] = &[
         keys: &[
             ("enter", "show the diff, or fold a folder"),
             ("h l", "fold a folder or go up, unfold or go in"),
-            ("c", "new comparison: choose two refs"),
+            ("c", "new comparison, on a tab of its own"),
             ("r", "swap from and to"),
-            ("esc", "close it after confirming, back to Repo"),
+            ("esc", "close it after confirming, on to the next"),
         ],
     },
     Section {

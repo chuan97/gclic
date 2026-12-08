@@ -145,6 +145,22 @@ pub fn shorten(text: &str, width: usize) -> String {
     format!("{kept}…")
 }
 
+/// `text` cut to `width` characters by taking from its middle, which `…`
+/// marks, so both ends show: a branch's prefix and what tells it apart.
+pub fn shorten_middle(text: &str, width: usize) -> String {
+    let length = text.chars().count();
+    if length <= width {
+        return text.to_string();
+    }
+    if width <= 1 {
+        return "…".chars().take(width).collect();
+    }
+    let kept = width - 1;
+    let head: String = text.chars().take(kept.div_ceil(2)).collect();
+    let tail: String = text.chars().skip(length - kept / 2).collect();
+    format!("{head}…{tail}")
+}
+
 /// `line` made to fit in `width` columns, so what's at its end, like line
 /// counts or an author, still shows. Each `(span, keep)` in `shrinkable` is
 /// cut short in turn, as far as needed, down to `keep` characters after its
@@ -639,6 +655,15 @@ mod tests {
         assert_eq!(shorten("fix the bug", 20), "fix the bug");
         assert_eq!(shorten("fix the bug", 7), "fix th…");
         assert_eq!(shorten("fix", 0), "");
+    }
+
+    #[test]
+    fn shortening_in_the_middle_keeps_both_ends() {
+        assert_eq!(shorten_middle("feature", 20), "feature");
+        assert_eq!(shorten_middle("feature/login", 7), "fea…gin");
+        assert_eq!(shorten_middle("feature/login", 6), "fea…in");
+        assert_eq!(shorten_middle("main", 1), "…");
+        assert_eq!(shorten_middle("main", 0), "");
     }
 
     #[test]

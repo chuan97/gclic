@@ -118,6 +118,11 @@ impl ComparePanel {
         Ok(())
     }
 
+    /// Whether the read numbered `id` is the one it's waiting for.
+    pub fn waits_for(&self, id: u64) -> bool {
+        self.pending == Some(id)
+    }
+
     /// Whether a read asked of the worker hasn't come back yet.
     #[cfg(test)]
     pub fn is_reading(&self) -> bool {
@@ -128,6 +133,24 @@ impl ComparePanel {
     /// edited, rather than only when a ref moves.
     pub fn tracks_working_tree(&self) -> bool {
         matches!(&self.subject, Subject::Refs { to, .. } if to == git::WORKING_TREE)
+    }
+
+    /// Whether it compares `a` with `b`: Some(false) as they are, Some(true)
+    /// the other way round, and None for other refs or a stash.
+    pub fn compares(&self, a: &str, b: &str) -> Option<bool> {
+        match &self.subject {
+            Subject::Refs { from, to, .. } if (from.as_str(), to.as_str()) == (a, b) => Some(false),
+            Subject::Refs { from, to, .. } if (to.as_str(), from.as_str()) == (a, b) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Forgets a read under way, if any, so the next refresh asks for it
+    /// again: its result, if it comes, is no longer taken.
+    pub fn drop_pending(&mut self) {
+        if self.pending.take().is_some() {
+            self.asked_at = None;
+        }
     }
 
     /// Forgets the read under way, as when the worker had to be restarted,
@@ -219,9 +242,7 @@ impl ComparePanel {
         self.files.swap_refs();
         // A read under way is of the refs the other way round, so it's asked
         // for again, the way they are now.
-        if self.pending.take().is_some() {
-            self.asked_at = None;
-        }
+        self.drop_pending();
         match self.files.selected_source() {
             Some(source) => Action::PreviewDiff(source),
             None => Action::None,
@@ -236,7 +257,20 @@ impl ComparePanel {
         }
     }
 
-    /// The tab's label and the view's title.
+    /// The tab's label: the refs, each shortened in the middle to `max`
+    /// characters if given, or the stash's name.
+    pub fn tab_label(&self, max: Option<usize>) -> String {
+        let short = |name: &str| match max {
+            Some(max) => ui::shorten_middle(name, max),
+            None => name.to_string(),
+        };
+        match &self.subject {
+            Subject::Refs { from, to, .. } => format!("{} → {}", short(from), short(to)),
+            Subject::Stash(stash) => format!("Stash {}", short(&stash.name)),
+        }
+    }
+
+    /// The view's title.
     pub fn title(&self) -> String {
         match &self.subject {
             Subject::Refs { .. } => format!("Compare {}", self.refs()),

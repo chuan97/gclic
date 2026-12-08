@@ -21,7 +21,7 @@ fn press(app: &mut App, code: KeyCode) {
 fn settle(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let reading =
-        |app: &App| app.graph.is_reading() || app.compare.as_ref().is_some_and(|c| c.is_reading());
+        |app: &App| app.graph.is_reading() || app.compares.iter().any(|c| c.panel.is_reading());
     while reading(app) {
         assert!(
             Instant::now() < deadline,
@@ -65,7 +65,7 @@ fn each_tab_keeps_its_own_focus() {
     let mut app = app_on(&repo);
     app.focus_left(Pane::Graph);
     press(&mut app, KeyCode::Tab);
-    assert!(app.tab == Tab::Compare && app.view.focused(Pane::Compare));
+    assert!(app.tab == Tab::Compare(0) && app.view.focused(Pane::Compare));
     press(&mut app, KeyCode::Tab);
     assert!(app.tab == Tab::Repo && app.view.focused(Pane::Graph));
 }
@@ -76,7 +76,7 @@ fn h_and_l_still_move_on_the_repo_tab_with_a_comparison_kept() {
     let mut app = app_on(&repo);
     app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
     press(&mut app, KeyCode::Tab);
-    assert!(app.tab == Tab::Repo && app.compare.is_some());
+    assert!(app.tab == Tab::Repo && !app.compares.is_empty());
     app.focus_left(Pane::Changes);
     press(&mut app, KeyCode::Char('l'));
     assert!(app.view.focused(Pane::Graph));
@@ -153,8 +153,7 @@ fn hints_show_keys_in_the_key_colour() {
 fn assert_hints_in_help(app: &App) {
     let mut titles = vec![app.help_section(), "Everywhere", "Diff"];
     if app
-        .compare
-        .as_ref()
+        .compare()
         .is_some_and(|compare| compare.stash_shown().is_some())
     {
         titles.push("Stashes");
@@ -244,23 +243,172 @@ fn starting_a_comparison_switches_to_its_tab() {
     let repo = TestRepo::with_history();
     let mut app = app_on(&repo);
     app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
-    assert!(app.tab == Tab::Compare && app.view.focused(Pane::Compare));
-    assert!(
-        app.compare
-            .as_ref()
-            .is_some_and(|c| c.refs() == "HEAD~1 → HEAD")
-    );
+    assert!(app.tab == Tab::Compare(0) && app.view.focused(Pane::Compare));
+    assert!(app.compare().is_some_and(|c| c.refs() == "HEAD~1 → HEAD"));
     // The first esc closes the diff it opened with. Closing the comparison
     // asks first, and esc cancels.
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
     assert!(matches!(app.modal, Modal::Confirm(Confirm::CloseCompare)));
     press(&mut app, KeyCode::Esc);
-    assert!(app.tab == Tab::Compare && app.compare.is_some());
+    assert!(app.tab == Tab::Compare(0) && app.compare().is_some());
     // Enter closes it, going back to where the user was.
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Enter);
-    assert!(app.tab == Tab::Repo && app.compare.is_none());
+    assert!(app.tab == Tab::Repo && app.compares.is_empty());
+}
+
+/// The tab bar, as drawn in `width` columns.
+fn tab_bar(app: &mut App, width: u16) -> String {
+    let shown = screen_at(app, width, 30);
+    let bar = shown.lines().find(|line| line.contains("Repo"));
+    bar.unwrap_or_default().trim_end().to_string()
+}
+
+#[test]
+fn each_comparison_opens_on_a_tab_of_its_own_after_the_one_showing() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
+    assert_eq!(app.tab, Tab::Compare(1));
+    // From the first, a new one goes between the two.
+    app.go_to_tab(Tab::Compare(0));
+    app.start_compare("HEAD~1".to_string(), "main".to_string());
+    assert_eq!(app.tab, Tab::Compare(1));
+    let refs: Vec<String> = app.compares.iter().map(|c| c.panel.refs()).collect();
+    assert_eq!(refs, ["main → feature", "HEAD~1 → main", "HEAD~1 → HEAD"]);
+    // tab goes through each, and from the Repo tab a new one goes last.
+    assert_eq!(
+        app.tabs(),
+        [Tab::Repo, Tab::Compare(0), Tab::Compare(1), Tab::Compare(2)]
+    );
+    app.go_to_tab(Tab::Repo);
+    app.start_compare("HEAD~2".to_string(), "HEAD".to_string());
+    assert_eq!(app.tab, Tab::Compare(3));
+}
+
+#[test]
+fn comparing_what_s_open_again_goes_to_its_tab_the_way_asked() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
+    app.start_compare("main".to_string(), "feature".to_string());
+    assert_eq!((app.tab, app.compares.len()), (Tab::Compare(0), 2));
+    app.start_compare("feature".to_string(), "main".to_string());
+    assert_eq!((app.tab, app.compares.len()), (Tab::Compare(0), 2));
+    assert_eq!(app.compare().unwrap().refs(), "feature → main");
+}
+
+#[test]
+fn closing_a_comparison_shows_the_next_or_else_the_one_before() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    for (a, b) in [("main", "feature"), ("HEAD~1", "HEAD"), ("HEAD~1", "main")] {
+        app.start_compare(a.to_string(), b.to_string());
+    }
+    let close = |app: &mut App| {
+        press(app, KeyCode::Esc); // the diff it opened with
+        press(app, KeyCode::Esc);
+        press(app, KeyCode::Enter);
+    };
+    app.go_to_tab(Tab::Compare(1));
+    close(&mut app);
+    assert_eq!(app.tab, Tab::Compare(1));
+    assert_eq!(app.compare().unwrap().refs(), "HEAD~1 → main");
+    close(&mut app);
+    assert_eq!(app.tab, Tab::Compare(0));
+    assert_eq!(app.compare().unwrap().refs(), "main → feature");
+    close(&mut app);
+    assert!(app.tab == Tab::Repo && app.compares.is_empty());
+}
+
+#[test]
+fn each_comparison_keeps_its_own_diff() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    let first = app.view.diff().map(|diff| diff.source.clone());
+    app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
+    let second = app.view.diff().map(|diff| diff.source.clone());
+    assert!(first.is_some() && second.is_some() && first != second);
+    press(&mut app, KeyCode::BackTab);
+    assert_eq!(app.view.diff().map(|diff| diff.source.clone()), first);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.view.diff().map(|diff| diff.source.clone()), second);
+}
+
+#[test]
+fn a_comparison_put_aside_catches_up_as_it_shows_again() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
+    repo.git(&["commit", "-q", "--allow-empty", "-m", "Made elsewhere"]);
+    // Only the one showing is read.
+    app.refresh();
+    assert!(!app.compares[0].panel.is_reading());
+    app.go_to_tab(Tab::Compare(0));
+    settle(&mut app);
+    let (counts, _) = app.compare().unwrap().counts_and_paths();
+    assert_eq!(counts, (1, 1), "main has one commit feature lacks now");
+}
+
+#[test]
+fn a_comparison_left_while_read_is_read_again_as_it_shows_again() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    repo.git(&["commit", "-q", "--allow-empty", "-m", "Made elsewhere"]);
+    app.refresh();
+    assert!(app.compare().unwrap().is_reading());
+    // Left before its read comes back, which the next one's then replaces.
+    app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
+    settle(&mut app);
+    app.go_to_tab(Tab::Compare(0));
+    settle(&mut app);
+    let (counts, _) = app.compare().unwrap().counts_and_paths();
+    assert_eq!(counts, (1, 1));
+}
+
+#[test]
+fn comparisons_tabs_shorten_to_fit_and_leave_some_out_when_too_narrow() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    assert!(tab_bar(&mut app, 120).contains(" Compare "));
+    app.start_compare("main".to_string(), "feature".to_string());
+    app.start_compare("HEAD~1".to_string(), "HEAD".to_string());
+    app.go_to_tab(Tab::Repo);
+    // Wide, each in full, without saying Compare.
+    let wide = tab_bar(&mut app, 120);
+    assert!(
+        wide.contains("main → feature")
+            && wide.contains("HEAD~1 → HEAD")
+            && !wide.contains("Compare"),
+        "{wide}"
+    );
+    // Narrower, the ones not showing are shortened in the middle.
+    app.go_to_tab(Tab::Compare(1));
+    let narrower = tab_bar(&mut app, 49);
+    assert!(
+        narrower.contains("main → fea…re") && narrower.contains("HEAD~1 → HEAD"),
+        "{narrower}"
+    );
+    // As narrow as Neovim's sidebar, only the first, and » for the rest.
+    app.go_to_tab(Tab::Repo);
+    let narrow = tab_bar(&mut app, 40);
+    assert!(
+        narrow.contains("main → feature") && !narrow.contains("HEAD") && narrow.ends_with('»'),
+        "{narrow}"
+    );
+    // On a comparison, that one.
+    app.go_to_tab(Tab::Compare(1));
+    let narrow = tab_bar(&mut app, 40);
+    assert!(
+        narrow.contains("HEAD~1 → HEAD") && !narrow.contains("main"),
+        "{narrow}"
+    );
 }
 
 #[test]
@@ -272,11 +420,11 @@ fn closing_a_comparison_from_the_repo_tab_leaves_the_repo_tab_alone() {
     press(&mut app, KeyCode::Tab);
     app.show_diff(last_commit_diff());
     // As popping the stash shown on the Compare tab does, from the graph.
-    app.close_compare();
-    assert!(app.tab == Tab::Repo && app.compare.is_none() && app.view.diff().is_some());
+    app.close_compare(0);
+    assert!(app.tab == Tab::Repo && app.compares.is_empty() && app.view.diff().is_some());
     press(&mut app, KeyCode::Tab);
     assert!(
-        app.tab == Tab::Compare && app.view.focused(Pane::Compare) && app.view.diff().is_none()
+        app.tab == Tab::Compare(0) && app.view.focused(Pane::Compare) && app.view.diff().is_none()
     );
 }
 
@@ -741,8 +889,7 @@ fn popping_the_stash_shown_on_the_compare_tab_closes_it_from_the_repo_tab() {
     let stash = git::stashes(&repo).unwrap().remove(0);
     app.open_stash(stash.clone());
     assert!(
-        app.tab == Tab::Compare
-            && app.compare.as_ref().and_then(|c| c.stash_shown()) == Some(&stash)
+        app.tab == Tab::Compare(0) && app.compare().and_then(|c| c.stash_shown()) == Some(&stash)
     );
     press(&mut app, KeyCode::Tab);
     app.focus_left(Pane::Graph);
@@ -756,11 +903,11 @@ fn popping_the_stash_shown_on_the_compare_tab_closes_it_from_the_repo_tab() {
         repo.read("README.md").as_deref(),
         Some("# Test\n\nStashed.\n")
     );
-    assert!(app.tab == Tab::Repo && app.compare.is_none());
+    assert!(app.tab == Tab::Repo && app.compares.is_empty());
     assert!(screen(&mut app).contains("Changes (2)"));
     // The Compare tab is empty, ready for another comparison.
     press(&mut app, KeyCode::Tab);
-    assert!(app.tab == Tab::Compare && app.view.diff().is_none());
+    assert!(app.tab == Tab::Compare(0) && app.view.diff().is_none());
 }
 
 #[test]
@@ -779,7 +926,7 @@ fn dropping_a_stash_asks_first() {
     assert!(git::stashes(&repo).unwrap().is_empty());
     // Dropping puts nothing back.
     assert_eq!(git::status(&repo).unwrap(), git::Status::default());
-    assert!(app.compare.is_none());
+    assert!(app.compares.is_empty());
 }
 
 #[test]
@@ -792,7 +939,7 @@ fn applying_a_stash_keeps_it_and_its_view() {
     assert_eq!(app.message, "Applied stash@{0}");
     assert_eq!(git::stashes(&repo).unwrap()[0].sha, stash.sha);
     assert_eq!(repo.read("untracked.txt").as_deref(), Some("new\n"));
-    assert!(app.tab == Tab::Compare && app.compare.is_some());
+    assert!(app.tab == Tab::Compare(0) && app.compare().is_some());
 }
 
 #[test]
@@ -946,7 +1093,7 @@ fn cd_with_a_name_moves_to_that_repo_and_starts_afresh() {
         "{shown}"
     );
     // What was read from alpha goes, and how things are shown stays.
-    assert!(app.compare.is_none() && app.tab == Tab::Repo);
+    assert!(app.compares.is_empty() && app.tab == Tab::Repo);
     assert_eq!((app.split, app.fetcher.auto), (Some(false), false));
     assert_eq!(app.search_root, folder.path);
     // And from now on, what's done is done in beta.
@@ -1906,7 +2053,7 @@ fn a_commit_s_details_show_at_once_and_its_size_once_counted() {
     press(&mut app, KeyCode::Char('j'));
     assert!(screen(&mut app).contains("changes counting…"));
     press(&mut app, KeyCode::Tab);
-    let counting = |app: &App| match &app.saved_views[Tab::Repo as usize] {
+    let counting = |app: &App| match &app.saved_repo {
         Some(View {
             preview: Preview::Details(details),
             ..
@@ -2018,11 +2165,11 @@ fn a_comparison_or_a_stash_opens_with_its_first_file_s_diff_and_esc_closes_the_d
     assert!(!app.view.in_preview && app.view.diff().is_some());
     press(&mut app, KeyCode::Esc);
     assert!(matches!(app.modal, Modal::None) && app.view.diff().is_none());
-    assert!(app.tab == Tab::Compare && app.compare.is_some());
+    assert!(app.tab == Tab::Compare(0) && app.compare().is_some());
     press(&mut app, KeyCode::Esc);
     assert!(matches!(app.modal, Modal::Confirm(Confirm::CloseCompare)));
     press(&mut app, KeyCode::Enter);
-    assert!(app.compare.is_none() && app.view.diff().is_none());
+    assert!(app.compares.is_empty() && app.view.diff().is_none());
 
     repo.write("README.md", "changed\n");
     repo.git(&["stash", "-q"]);
@@ -2156,12 +2303,7 @@ fn the_graph_and_a_comparison_are_read_on_the_worker_once_a_ref_moves() {
     let repo = TestRepo::with_history();
     let mut app = app_on(&repo);
     app.start_compare("main".to_string(), "feature".to_string());
-    let reading = |app: &App| {
-        (
-            app.graph.is_reading(),
-            app.compare.as_ref().unwrap().is_reading(),
-        )
-    };
+    let reading = |app: &App| (app.graph.is_reading(), app.compare().unwrap().is_reading());
     // An edit moves no ref, so neither is read again.
     repo.write("README.md", "edited\n");
     app.refresh();
@@ -2182,7 +2324,7 @@ fn the_graph_and_a_comparison_are_read_on_the_worker_once_a_ref_moves() {
             .shown_subjects()
             .contains(&"Made elsewhere".to_string())
     );
-    let (counts, _) = app.compare.as_ref().unwrap().counts_and_paths();
+    let (counts, _) = app.compare().unwrap().counts_and_paths();
     assert_eq!(counts, (1, 1), "main has one commit feature lacks now");
 }
 
@@ -2199,7 +2341,7 @@ fn swapping_a_comparison_while_it_s_read_reads_it_the_new_way_round() {
     // r before the read of main → feature comes back.
     app.handle_key(KeyEvent::from(KeyCode::Char('r')));
     settle(&mut app);
-    let compare = app.compare.as_ref().unwrap();
+    let compare = app.compare().unwrap();
     assert_eq!(compare.refs(), "feature → main");
     let (counts, paths) = compare.counts_and_paths();
     assert_eq!(counts, (2, 0));
@@ -2286,7 +2428,7 @@ fn comparing_with_the_working_tree_follows_what_s_edited() {
     type_text(&mut app, "feature");
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Enter);
-    let compare = app.compare.as_ref().unwrap();
+    let compare = app.compare().unwrap();
     assert_eq!(compare.refs(), "feature → working tree");
     // Against HEAD, main, which feature has one commit ahead of.
     let ((only_from, only_to), paths) = compare.counts_and_paths();
@@ -2303,7 +2445,7 @@ fn comparing_with_the_working_tree_follows_what_s_edited() {
     let status = git::status(&repo);
     app.apply_poll(app.generation, app.refs_fingerprint.clone(), status, None);
     settle(&mut app);
-    let (_, paths) = app.compare.as_ref().unwrap().counts_and_paths();
+    let (_, paths) = app.compare().unwrap().counts_and_paths();
     assert!(paths.contains(&"edited.txt".to_string()), "{paths:?}");
     // It only goes one way.
     press(&mut app, KeyCode::Char('r'));
