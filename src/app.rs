@@ -244,6 +244,9 @@ struct View {
     in_preview: bool,
     preview: Preview,
     zoomed: bool,
+    /// The refs fingerprint as the tab was put aside, so its diff can be
+    /// read again on showing if a ref has moved since.
+    put_aside_at: Option<String>,
 }
 
 impl View {
@@ -259,6 +262,7 @@ impl View {
             in_preview: false,
             preview: Preview::None,
             zoomed: false,
+            put_aside_at: None,
         }
     }
 
@@ -919,7 +923,6 @@ impl App {
         if reversed {
             self.swap_compare();
         }
-        self.ask_for_reads();
     }
 
     /// Puts a comparison, or a stash, on a tab of its own, after the
@@ -950,11 +953,12 @@ impl App {
                 saved: None,
             },
         );
-        // The empty Compare tab, if showing, becomes this one.
+        // The empty Compare tab, if showing, becomes this one. Just read,
+        // it's not read again.
         if self.tab == Tab::Compare(at) {
             self.view = View::fresh(self.tab);
         } else {
-            self.go_to_tab(Tab::Compare(at));
+            self.switch_tab(Tab::Compare(at));
         }
         self.focus_left(Pane::Compare);
         // The first file's diff shows beside the list at once, where there's
@@ -1012,7 +1016,7 @@ impl App {
                     None => self.saved_repo.take(),
                 };
                 self.view = saved.unwrap_or_else(|| View::fresh(self.tab));
-                self.sync_whole();
+                self.catch_up_view();
                 self.ask_for_reads();
             }
             Tab::Compare(showing) if showing > index => self.tab = Tab::Compare(showing - 1),
@@ -1064,6 +1068,23 @@ impl App {
         tabs[next]
     }
 
+    /// Brings a view just shown again up to date: its diff the kind the
+    /// others are, whole or just the changes, and read again if it may have
+    /// changed while put aside, and its details on the graph's commit.
+    fn catch_up_view(&mut self) {
+        let moved = self
+            .view
+            .put_aside_at
+            .take()
+            .is_some_and(|at| at != self.refs_fingerprint);
+        if self.view.has_preview() {
+            self.sync_diff(moved);
+            self.sync_whole();
+            self.sync_details();
+            self.request_colors();
+        }
+    }
+
     /// Where `tab` keeps its view while another shows. None for the empty
     /// Compare tab, which opens fresh each time.
     fn saved_view(&mut self, tab: Tab) -> Option<&mut Option<View>> {
@@ -1083,11 +1104,25 @@ impl App {
         if tab == self.tab {
             return;
         }
+        self.switch_tab(tab);
+        // Only the comparison showing is kept current, so one shown again
+        // catches up on what's moved meanwhile.
+        if matches!(tab, Tab::Compare(_)) {
+            self.ask_for_reads();
+        }
+    }
+
+    /// `go_to_tab`, but without reading a comparison again.
+    fn switch_tab(&mut self, tab: Tab) {
+        if tab == self.tab {
+            return;
+        }
         let view = self
             .saved_view(tab)
             .and_then(Option::take)
             .unwrap_or_else(|| View::fresh(tab));
-        let showing = std::mem::replace(&mut self.view, view);
+        let mut showing = std::mem::replace(&mut self.view, view);
+        showing.put_aside_at = Some(self.refs_fingerprint.clone());
         if let Some(saved) = self.saved_view(self.tab) {
             *saved = Some(showing);
         }
@@ -1097,12 +1132,7 @@ impl App {
             compare.drop_pending();
         }
         self.tab = tab;
-        self.sync_whole();
-        // Only the comparison showing is kept current, so one shown again
-        // catches up on what's moved meanwhile.
-        if matches!(tab, Tab::Compare(_)) {
-            self.ask_for_reads();
-        }
+        self.catch_up_view();
         // The Review tab opens on its selected comment's line.
         if tab == Tab::Review && self.view.diff().is_none() {
             self.show_selected_comment();

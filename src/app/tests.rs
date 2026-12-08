@@ -373,6 +373,41 @@ fn a_comparison_left_while_read_is_read_again_as_it_shows_again() {
 }
 
 #[test]
+fn a_diff_left_open_on_another_tab_is_read_again_as_it_shows_if_it_may_have_changed() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    assert!(
+        app.view
+            .diff()
+            .is_some_and(|diff| diff.text().contains("+new"))
+    );
+    press(&mut app, KeyCode::Tab);
+    repo.git(&["switch", "-q", "feature"]);
+    repo.write("feature.txt", "newer\n");
+    repo.commit("More on feature");
+    repo.git(&["switch", "-q", "main"]);
+    app.refresh();
+    press(&mut app, KeyCode::BackTab);
+    assert!(
+        app.view
+            .diff()
+            .is_some_and(|diff| diff.text().contains("+newer")),
+        "{:?}",
+        app.view.diff().map(|diff| diff.text().to_string())
+    );
+}
+
+#[test]
+fn a_comparison_just_opened_is_not_read_again_even_with_the_working_tree() {
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    app.start_compare("main".to_string(), "feature".to_string());
+    app.start_compare("main".to_string(), git::WORKING_TREE.to_string());
+    assert!(!app.compares.iter().any(|c| c.panel.is_reading()));
+}
+
+#[test]
 fn comparisons_tabs_shorten_to_fit_and_leave_some_out_when_too_narrow() {
     let repo = TestRepo::with_history();
     let mut app = app_on(&repo);
