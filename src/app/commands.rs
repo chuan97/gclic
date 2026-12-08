@@ -460,12 +460,16 @@ impl App {
             StashAction::Pop => format!("Popped {}", stash.name),
             StashAction::Drop => format!("Dropped {}", stash.name),
         };
-        let shown = self
-            .compare
-            .as_ref()
-            .and_then(|compare| compare.stash_shown());
-        if action != StashAction::Apply && shown.is_some_and(|shown| shown.sha == stash.sha) {
-            self.close_compare();
+        // On any tab, as it may be popped from the graph.
+        let shown = self.find_compare(|c| {
+            c.stash_shown()
+                .is_some_and(|shown| shown.sha == stash.sha)
+                .then_some(false)
+        });
+        if action != StashAction::Apply
+            && let Some((index, _)) = shown
+        {
+            self.close_compare(index);
         }
     }
 

@@ -137,7 +137,7 @@ impl App {
                     hints.extend(self.graph.hints(shown, details));
                     esc = self.graph.esc_hint();
                 }
-                Pane::Compare => match &self.compare {
+                Pane::Compare => match self.compare() {
                     Some(compare) => {
                         hints.extend(compare.hints(shown));
                         esc = Some(compare.esc_hint());
@@ -189,10 +189,7 @@ impl App {
             Pane::Branches => None,
             Pane::Changes => self.staging.selected_source(),
             Pane::Graph => self.graph.selected_file_source(),
-            Pane::Compare => self
-                .compare
-                .as_ref()
-                .and_then(|compare| compare.selected_source()),
+            Pane::Compare => self.compare().and_then(|compare| compare.selected_source()),
             Pane::Review => {
                 let comment = self
                     .review_list

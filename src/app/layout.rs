@@ -69,30 +69,23 @@ impl App {
         frame.render_widget(Line::from(spans), area);
     }
 
-    /// The tab bar: the tabs, the showing one highlighted, the comparison's
-    /// refs on its tab so it's visible from the Repo tab too, and the review's
-    /// count on its own. The tab `tab` leads to is marked with that key, like
-    /// the panes' [h] and [l]. The
-    /// project goes on the right: its folder dimmed, and its name in the repo's
-    /// colour, shortened to fit.
+    /// The tab bar: the tabs, the showing one highlighted, each comparison's
+    /// refs on its tab so they're visible from the Repo tab too, and the
+    /// review's count on its own. The tab `tab` leads to is marked with that
+    /// key, like the panes' [h] and [l]. The project goes on the right: its
+    /// folder dimmed, and its name in the repo's colour, shortened to fit.
+    /// Too narrow for every comparison, as in Neovim's sidebar, a `»` there
+    /// says some are left out.
     pub(super) fn render_tabs(&self, frame: &mut Frame, area: Rect) {
         let area = Rect {
             x: area.x + 1,
             width: area.width.saturating_sub(2),
             ..area
         };
-        let compare = match &self.compare {
-            Some(compare) => format!(" {} ", compare.title()),
-            None => " Compare ".to_string(),
-        };
         let next = self.next_tab(true);
+        let (labels, left_out) = self.tab_labels(next, area.width as usize);
         let mut spans = Vec::new();
-        for tab in self.tabs() {
-            let label = match tab {
-                Tab::Repo => " Repo ".to_string(),
-                Tab::Compare => compare.clone(),
-                Tab::Review => format!(" {} ({}) ", review::TITLE, self.review.len()),
-            };
+        for (tab, label) in labels {
             if tab == self.tab {
                 let style = Style::default()
                     .fg(ui::accent())
@@ -108,6 +101,13 @@ impl App {
             spans.push(Span::raw("  "));
         }
         let tabs = Line::from(spans);
+        if left_out {
+            let more = Span::styled(MORE_TABS, Style::default().fg(Color::Gray));
+            // Last, so it shows even over tabs too wide still.
+            frame.render_widget(tabs, area);
+            frame.render_widget(Line::from(more).right_aligned(), area);
+            return;
+        }
         // The colour bar shows the project when it's on.
         if self.accent_bar {
             frame.render_widget(tabs, area);
@@ -130,15 +130,83 @@ impl App {
         frame.render_widget(tabs, area);
     }
 
+    /// Each tab's label, made to fit in `width`, and whether comparisons were
+    /// left out. Too wide, the comparisons not showing have their refs
+    /// shortened in the middle, ever more, down to a few characters each.
+    /// Still too wide, only one comparison shows, the one showing or else the
+    /// first, which shows the rest once gone to.
+    fn tab_labels(&self, next: Tab, width: usize) -> (Vec<(Tab, String)>, bool) {
+        let label = |tab: Tab, max: Option<usize>, all: bool| match tab {
+            Tab::Repo => " Repo ".to_string(),
+            Tab::Compare(index) => match self.compares.get(index) {
+                Some(c) => {
+                    let max = max.filter(|_| all || tab != self.tab);
+                    format!(" {} ", c.panel.tab_label(max))
+                }
+                None => " Compare ".to_string(),
+            },
+            Tab::Review => format!(" {} ({}) ", review::TITLE, self.review.len()),
+        };
+        // Each label, the [tab] after the one tab leads to, and two spaces.
+        let needed = |labels: &[(Tab, String)]| -> usize {
+            labels
+                .iter()
+                .map(|(tab, label)| {
+                    let mark = if *tab != self.tab && *tab == next {
+                        5
+                    } else {
+                        0
+                    };
+                    Line::raw(label.as_str()).width() + mark + 2
+                })
+                .sum()
+        };
+        let longest = self
+            .compares
+            .iter()
+            .map(|c| c.panel.tab_label(None).chars().count())
+            .max()
+            .unwrap_or(0);
+        let fit = |tabs: &[Tab], room: usize, all: bool| {
+            let limits = std::iter::once(None).chain((MIN_REF..longest).rev().map(Some));
+            let mut labels = Vec::new();
+            for max in limits {
+                labels = tabs
+                    .iter()
+                    .map(|tab| (*tab, label(*tab, max, all)))
+                    .collect();
+                if needed(&labels) <= room {
+                    break;
+                }
+            }
+            labels
+        };
+        let tabs = self.tabs();
+        let labels = fit(&tabs, width, false);
+        if needed(&labels) <= width || self.compares.len() < 2 {
+            return (labels, false);
+        }
+        let kept = match self.tab {
+            Tab::Compare(index) => index,
+            _ => 0,
+        };
+        let some: Vec<Tab> = tabs
+            .into_iter()
+            .filter(|tab| !matches!(tab, Tab::Compare(index) if *index != kept))
+            .collect();
+        let room = width.saturating_sub(MORE_TABS.chars().count() + 1);
+        (fit(&some, room, true), true)
+    }
+
     pub(super) fn render_left(&mut self, frame: &mut Frame, area: Rect) {
         if self.tab == Tab::Review {
             self.review_list
                 .render(frame, area, self.view.focused(Pane::Review), &self.review);
             return;
         }
-        if self.tab == Tab::Compare {
+        if let Tab::Compare(index) = self.tab {
             let focused = self.view.focused(Pane::Compare);
-            match &mut self.compare {
+            match self.compares.get_mut(index).map(|c| &mut c.panel) {
                 Some(compare) => compare.render(frame, area, focused),
                 None => render_empty_compare(frame, area, focused),
             }
@@ -224,6 +292,13 @@ pub(super) fn mark_key(frame: &mut Frame, pane: Rect, title: &str, key: &str) {
     };
     frame.render_widget(Line::styled(label, Style::default().fg(Color::Gray)), area);
 }
+
+/// The fewest characters a ref is shortened to on a comparison's tab.
+const MIN_REF: usize = 6;
+
+/// Says, at the right of the tab bar, that some comparisons' tabs are left
+/// out for want of room.
+const MORE_TABS: &str = "»";
 
 /// The Compare tab before a comparison: how to start one.
 pub(super) fn render_empty_compare(frame: &mut Frame, area: Rect, focused: bool) {

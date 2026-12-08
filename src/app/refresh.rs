@@ -86,9 +86,11 @@ impl App {
         if let Some(request) = self.graph.ask_if_moved(&self.refs_fingerprint, self.reads) {
             self.worker.read_graph(self.reads, request);
         }
+        // Only the comparison showing: the others catch up as they show.
         self.reads += 1;
-        if let Some(compare) = &mut self.compare
-            && let Some((from, to)) = compare.ask_if_moved(&self.refs_fingerprint, self.reads)
+        let (fingerprint, id) = (self.refs_fingerprint.clone(), self.reads);
+        if let Some(compare) = self.compare_mut()
+            && let Some((from, to)) = compare.ask_if_moved(&fingerprint, id)
         {
             self.worker.read_compare(self.reads, from, to);
         }
@@ -118,12 +120,13 @@ impl App {
         }
     }
 
-    /// Takes in a comparison, read on the worker.
+    /// Takes in a comparison, read on the worker, into the one that asked
+    /// for it, which may be on a tab put aside since.
     fn take_compare(&mut self, id: u64, loaded: Result<crate::compare::Loaded>) {
-        let Some(compare) = &mut self.compare else {
+        let Some(comparison) = self.compares.iter_mut().find(|c| c.panel.waits_for(id)) else {
             return;
         };
-        match compare.take(id, loaded) {
+        match comparison.panel.take(id, loaded) {
             Ok(true) => self.request_colors(),
             Ok(false) => {}
             Err(error) => self.message = error.to_string(),
@@ -204,8 +207,8 @@ impl App {
             self.message = "The background worker stopped, so it was restarted".to_string();
             // Reads it was asked for are lost with it.
             self.graph.ask_again();
-            if let Some(compare) = &mut self.compare {
-                compare.ask_again();
+            for comparison in &mut self.compares {
+                comparison.panel.ask_again();
             }
             self.ask_for_reads();
         }
@@ -236,10 +239,7 @@ impl App {
                 // A file changed: a comparison with the working tree is read
                 // again, as the Changes pane is.
                 if self.staging.status() != &status
-                    && self
-                        .compare
-                        .as_ref()
-                        .is_some_and(|c| c.tracks_working_tree())
+                    && self.compare().is_some_and(|c| c.tracks_working_tree())
                 {
                     self.ask_for_reads();
                 }
@@ -270,7 +270,11 @@ impl App {
     /// Fills in a commit's size, on the details still waiting for it, on
     /// this tab or one put aside meanwhile.
     pub(super) fn apply_size(&mut self, sha: &str, size: Option<git::ChangeSize>) {
-        let views = std::iter::once(&mut self.view).chain(self.saved_views.iter_mut().flatten());
+        let saved = [&mut self.saved_repo, &mut self.saved_review]
+            .into_iter()
+            .chain(self.compares.iter_mut().map(|c| &mut c.saved))
+            .flatten();
+        let views = std::iter::once(&mut self.view).chain(saved);
         for view in views {
             if let Preview::Details(details) = &mut view.preview
                 && details.sha_to_count() == Some(sha)
@@ -330,8 +334,7 @@ impl App {
             Pane::Changes => self.staging.sources_around(),
             Pane::Graph => self.graph.file_sources_around(),
             Pane::Compare => self
-                .compare
-                .as_ref()
+                .compare()
                 .map(|c| c.sources_around())
                 .unwrap_or_default(),
             Pane::Branches | Pane::Review => Vec::new(),

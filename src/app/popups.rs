@@ -19,7 +19,7 @@ impl App {
                     }
                     Confirm::DeleteUntracked(path) => git::delete_untracked(&self.repo, path),
                     Confirm::CloseCompare => {
-                        self.close_compare();
+                        self.close_current_compare();
                         return;
                     }
                     Confirm::DropStash(stash) => {
@@ -362,7 +362,7 @@ impl App {
                         )
                     }
                     Confirm::CloseCompare => {
-                        let refs = self.compare.as_ref().map(|c| c.refs()).unwrap_or_default();
+                        let refs = self.compare().map(|c| c.refs()).unwrap_or_default();
                         let body = vec![
                             Line::from(vec![
                                 Span::raw("Close the comparison "),
@@ -371,7 +371,7 @@ impl App {
                             ]),
                             Line::from(vec![
                                 Span::styled("tab", Style::default().fg(ui::KEY)),
-                                Span::raw(" goes to Repo and keeps it."),
+                                Span::raw(" goes to another tab and keeps it."),
                             ]),
                         ];
                         (" Close comparison ", body, "close")
