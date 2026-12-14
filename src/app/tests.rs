@@ -1054,6 +1054,71 @@ fn the_branches_pane_checks_out_the_branch_picked() {
 }
 
 #[test]
+fn enter_on_a_branch_in_another_worktree_offers_to_switch_there() {
+    let repo = TestRepo::with_history();
+    let inside = repo.root().join(".claude/worktrees/otter");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        &inside.display().to_string(),
+        "feature",
+    ]);
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Branches);
+    let shown = screen(&mut app);
+    assert!(
+        shown.contains("+ feature  in .claude/worktrees/otter"),
+        "{shown}"
+    );
+    press(&mut app, KeyCode::Char('i'));
+    type_text(&mut app, "feat");
+    press(&mut app, KeyCode::Enter);
+    let shown = screen(&mut app);
+    assert!(shown.contains("Switch to that worktree?"), "{shown}");
+    press(&mut app, KeyCode::Enter);
+    assert!(crate::repos::same_folder(app.repo.root(), &inside));
+    assert_eq!(git::current_branch(&app.repo).as_deref(), Some("feature"));
+    // Nothing was checked out, here or there.
+    assert_eq!(git::current_branch(&repo).as_deref(), Some("main"));
+}
+
+#[test]
+fn the_finder_lists_the_repo_s_worktrees_with_their_branches() {
+    let repo = TestRepo::with_history();
+    let inside = repo.root().join(".claude/worktrees/otter");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        &inside.display().to_string(),
+        "feature",
+    ]);
+    let mut app = app_on(&repo);
+    app.search_root = repo.root().parent().unwrap().to_path_buf();
+    app.change_repo("feature");
+    assert!(crate::repos::same_folder(app.repo.root(), &inside));
+    app.change_repo("");
+    let (picker, repos) = repo_picker(&app);
+    let labels: Vec<&str> = repos.iter().map(|(label, _)| label.as_str()).collect();
+    let name = repo.root().file_name().unwrap().to_string_lossy();
+    assert!(
+        labels.contains(&format!("+ main  {name}").as_str()),
+        "{labels:?}"
+    );
+    // On the one gclic is in.
+    assert_eq!(
+        picker.highlighted().map(String::as_str),
+        Some("* feature  .claude/worktrees/otter")
+    );
+    let shown = screen(&mut app);
+    assert!(
+        shown.contains("* feature  .claude/worktrees/otter"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn comparing_two_branches_shows_what_one_has_that_the_other_lacks() {
     let repo = TestRepo::with_history();
     let mut app = app_on(&repo);

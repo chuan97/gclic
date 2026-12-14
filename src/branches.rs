@@ -1,6 +1,6 @@
 //! Feature 3: the pane listing branches, for checking one out.
 
-use crate::app::Action;
+use crate::app::{Action, Confirm};
 use crate::git::{self, Branch, Repo};
 use crate::picker::{Outcome, Picker};
 use crate::ui;
@@ -320,14 +320,17 @@ impl BranchesPanel {
 
     fn check_out(&mut self, name: &str) -> Action {
         self.picker.stop_typing();
-        // git won't check out a branch in two worktrees at once, so say why first.
-        if let Some(elsewhere) = self
-            .find(name)
-            .and_then(|branch| self.other_worktree(branch))
+        // git won't check out a branch in two worktrees at once, so it offers
+        // to go where it's checked out instead.
+        if let Some(branch) = self.find(name)
+            && let Some(place) = self.other_worktree(branch)
+            && let Some(folder) = branch.worktree.as_deref()
         {
-            return Action::Message(format!(
-                "{name} is checked out in {elsewhere}, so not here too"
-            ));
+            return Action::Confirm(Confirm::SwitchWorktree {
+                branch: name.to_string(),
+                folder: folder.into(),
+                place,
+            });
         }
         let is_remote = self.find(name).is_some_and(|branch| branch.is_remote);
         let result = if is_remote {
@@ -447,7 +450,16 @@ impl BranchesPanel {
             Style::default()
         };
 
-        let mark = if is_current { "* " } else { "  " };
+        // `+` for a branch checked out in another worktree, as `git branch`
+        // marks it.
+        let elsewhere = row.and_then(|row| row.elsewhere.as_ref());
+        let mark = if is_current {
+            "* "
+        } else if elsewhere.is_some() {
+            "+ "
+        } else {
+            "  "
+        };
         let mut spans = vec![Span::styled(format!("{mark}{name}"), style)];
         // How it stands against its upstream, only when it's not in sync, so
         // that unpushed work shows at a glance, even with the pane collapsed.
@@ -474,15 +486,20 @@ impl BranchesPanel {
                 Style::default().fg(ui::DIM),
             ));
         }
-        if let Some(elsewhere) = row.and_then(|row| row.elsewhere.as_ref()) {
-            spans.push(Span::styled(
-                format!("  in {elsewhere}"),
-                Style::default().fg(ui::DIM),
-            ));
+        // Where it's checked out goes first when there's no room, as the `+`
+        // still says it's elsewhere. Then the name, of which the start stays.
+        // Too little of it to read goes altogether, rather than leave `in …`.
+        let mut shrinkable = vec![(0, 10)];
+        let taken = Line::from(spans.clone()).width();
+        let room = width.saturating_sub(taken);
+        if let Some(elsewhere) = elsewhere {
+            let text = format!("  in {elsewhere}");
+            if text.chars().count() <= room || room >= 12 {
+                shrinkable.insert(0, (spans.len(), 0));
+                spans.push(Span::styled(text, Style::default().fg(ui::DIM)));
+            }
         }
-
-        // At least the start of the name stays.
-        let line = ui::fit(Line::from(spans), &[(0, 10)], width);
+        let line = ui::fit(Line::from(spans), &shrinkable, width);
         // Only while focused, as the list shows just the checked-out
         // branch otherwise: `selected` is false then.
         ui::selected(line, selected, true)
@@ -575,6 +592,17 @@ mod tests {
         assert_eq!(line((0, 3)), "* main  ↓3");
         // In sync, nothing is added.
         assert_eq!(line((0, 0)), "* main");
+    }
+
+    #[test]
+    fn a_branch_in_another_worktree_is_marked_and_says_where_while_it_fits() {
+        let mut panel = panel_on(&["main", "feature"], "main", "main");
+        panel.rows.get_mut("feature").unwrap().elsewhere = Some("../app-feature".into());
+        assert_eq!(line_text(&panel, "feature"), "+ feature  in ../app-feature");
+        // Where gives way first, as the + still says it's elsewhere.
+        let narrow = panel.branch_line("feature", false, 12);
+        let narrow: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(narrow, "+ feature");
     }
 
     #[test]

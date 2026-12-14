@@ -843,6 +843,37 @@ fn a_branch_in_another_worktree_says_where_it_is() {
 }
 
 #[test]
+fn a_worktree_inside_the_repo_is_listed_and_placed_from_here() {
+    // As agents make them: in a hidden folder inside the repo.
+    let repo = TestRepo::with_history();
+    let inside = repo.root().join(".claude/worktrees/brave-otter");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        &inside.display().to_string(),
+        "feature",
+    ]);
+    let listed = worktrees(&repo);
+    let branches: Vec<Option<&str>> = listed.iter().map(|w| w.branch.as_deref()).collect();
+    assert_eq!(branches, [Some("main"), Some("feature")]);
+    assert!(crate::repos::same_folder(&listed[0].path, repo.root()));
+    let feature = branches_of(&repo, "feature");
+    assert_eq!(
+        other_worktree(&repo, feature.worktree.as_deref().unwrap()),
+        Some(".claude/worktrees/brave-otter".to_string())
+    );
+}
+
+fn branches_of(repo: &Repo, name: &str) -> Branch {
+    branches(repo)
+        .unwrap()
+        .into_iter()
+        .find(|branch| branch.name == name)
+        .unwrap()
+}
+
+#[test]
 fn branches_holding_a_commit_are_found_by_its_sha() {
     let (_origin, clone) = diverged_clone();
     let first = clone.sha("main~3");

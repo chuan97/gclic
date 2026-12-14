@@ -107,12 +107,14 @@ fn choose_repo(
     mut root: PathBuf,
 ) -> Result<Option<(PathBuf, PathBuf)>> {
     let finder = |root: &Path| {
-        let repos = repos::entries(root);
+        // Outside a repo, there are no worktrees of its own to list.
+        let repos = repos::entries(root, &[], None);
         let labels = repos.iter().map(|(label, _)| label.clone()).collect();
         let title = format!("Open a repo, in {}", repos::tilde(root));
         (
             Picker::single(&title, labels)
                 .with_hints(&repos::PICKER_KEYS)
+                .with_item_lines(repos::item_line)
                 .typing(),
             repos,
         )

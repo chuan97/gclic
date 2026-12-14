@@ -70,8 +70,9 @@ pub struct Picker {
     /// A popup picker starts so, to type at once; `esc` leaves it for the
     /// letter keys, and `i` goes back.
     typing: bool,
-    /// Items are paths: the folders leading to the last name are dimmed.
-    dim_folders: bool,
+    /// How an item's row is drawn, when its text says more than plain text
+    /// can, as a repo's path or a worktree's branch and place do.
+    item_lines: Option<fn(&str, usize) -> Line<'_>>,
     /// When set, the items listed instead of the query's fuzzy matches, e.g.
     /// the branches holding a commit whose sha was searched.
     only: Option<Vec<String>>,
@@ -91,7 +92,7 @@ impl Picker {
             ticked: Vec::new(),
             free_text: false,
             typing: false,
-            dim_folders: false,
+            item_lines: None,
             only: None,
         }
     }
@@ -126,10 +127,10 @@ impl Picker {
         }
     }
 
-    /// Shows items as paths, the last name in full and the folders before it dimmed.
-    pub fn with_dimmed_folders(self) -> Picker {
+    /// Draws each item's row with `item_lines`, given the item and the width.
+    pub fn with_item_lines(self, item_lines: fn(&str, usize) -> Line<'_>) -> Picker {
         Picker {
-            dim_folders: true,
+            item_lines: Some(item_lines),
             ..self
         }
     }
@@ -415,28 +416,24 @@ impl Picker {
         frame.render_widget(Line::from(query), area);
     }
 
-    /// An item's row. A path's folders give way, so its file's name shows.
+    /// An item's row, as `item_lines` draws it, if set.
     fn item_line<'a>(&self, item: &'a str, selected: bool, width: usize) -> Line<'a> {
-        let mut spans = Vec::new();
-        if self.multi {
-            let mark = if self.ticked.iter().any(|t| t == item) {
-                "◉ "
-            } else {
-                "○ "
-            };
-            spans.push(Span::styled(mark, Style::default().fg(Color::Green)));
-        }
-        let mut shrinkable = Vec::new();
-        match item.rfind('/').filter(|_| self.dim_folders) {
-            Some(slash) => {
-                let (folders, name) = item.split_at(slash + 1);
-                shrinkable.push((spans.len(), 1));
-                spans.push(Span::styled(folders, Style::default().fg(ui::DIM)));
-                spans.push(Span::raw(name));
+        let line = match self.item_lines.filter(|_| !self.multi) {
+            Some(item_lines) => item_lines(item, width),
+            None => {
+                let mut spans = Vec::new();
+                if self.multi {
+                    let mark = if self.ticked.iter().any(|t| t == item) {
+                        "◉ "
+                    } else {
+                        "○ "
+                    };
+                    spans.push(Span::styled(mark, Style::default().fg(Color::Green)));
+                }
+                spans.push(Span::raw(item));
+                Line::from(spans)
             }
-            None => spans.push(Span::raw(item)),
-        }
-        let line = ui::fit(Line::from(spans), &shrinkable, width);
+        };
         // A picker is focused whenever it shows.
         ui::selected(line, selected, true)
     }
@@ -466,21 +463,6 @@ mod tests {
         assert_eq!(picker.shown_hints(), hints);
         picker.handle_key(KeyEvent::from(KeyCode::Char('i')));
         assert!(picker.shown_hints().is_empty()); // typing: "esc done" is in the box
-    }
-
-    #[test]
-    fn dimmed_folders_leave_the_last_name_in_full() {
-        let picker = Picker::single("t", Vec::new()).with_dimmed_folders();
-        let line = picker.item_line("group/sub/repo", false, 200);
-        let parts: Vec<(&str, Option<Color>)> = line
-            .spans
-            .iter()
-            .map(|span| (span.content.as_ref(), span.style.fg))
-            .collect();
-        assert_eq!(parts, [("group/sub/", Some(ui::DIM)), ("repo", None)]);
-
-        let plain = Picker::single("t", Vec::new()).item_line("feature/bar", false, 200);
-        assert_eq!(plain.spans.len(), 1);
     }
 
     #[test]

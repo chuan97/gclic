@@ -40,6 +40,10 @@ impl App {
                         self.message = "Cleared the review".to_string();
                         return;
                     }
+                    Confirm::SwitchWorktree { folder, .. } => {
+                        self.switch_repo(folder, true);
+                        return;
+                    }
                 };
                 self.apply(Action::after_change(result));
             }
@@ -254,6 +258,10 @@ impl App {
 
     pub(super) fn render_modal(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        // Of the confirmations, only switching worktrees loses nothing, as
+        // long as there are no comments, so only its key isn't red.
+        let harmless = matches!(self.modal, Modal::Confirm(Confirm::SwitchWorktree { .. }))
+            && self.review.is_empty();
         match &mut self.modal {
             // The command line is drawn in place of the hints.
             Modal::None | Modal::Command(_) => {}
@@ -376,8 +384,26 @@ impl App {
                         ];
                         (" Close comparison ", body, "close")
                     }
+                    Confirm::SwitchWorktree { branch, place, .. } => {
+                        let mut body = vec![
+                            Line::from(vec![
+                                Span::styled(branch.clone(), bold),
+                                Span::raw(" is checked out in "),
+                                Span::styled(place.clone(), bold),
+                                Span::raw("."),
+                            ]),
+                            Line::raw("Switch to that worktree?"),
+                        ];
+                        // As with :cd, gclic starts afresh there.
+                        body.extend(
+                            self.lost_comments()
+                                .map(|lost| Line::styled(lost, Style::default().fg(ui::warning()))),
+                        );
+                        (" Switch worktree ", body, "switch")
+                    }
                 };
-                let hints = ui::key_hints(&[("enter", action), ("esc", "cancel")], Some(action));
+                let danger = (!harmless).then_some(action);
+                let hints = ui::key_hints(&[("enter", action), ("esc", "cancel")], danger);
                 // The borders, plus a row in case a long path or ref wraps.
                 let height = body.len() as u16 + 3;
                 render_popup(frame, area, title, body, hints, (56, height), ui::accent());
@@ -387,14 +413,9 @@ impl App {
                 // comparison, expanded commits. gclic starts from scratch.
                 let hints = ui::key_hints(&[("enter", "quit"), ("esc", "cancel")], Some("quit"));
                 let mut body = vec![Line::raw("Quit gclic?")];
-                // gclic doesn't keep comments: they'd be lost.
-                let lost = match self.review.len() {
-                    0 => None,
-                    1 => Some("Your review's comment will be lost.".to_string()),
-                    n => Some(format!("Your review's {n} comments will be lost.")),
-                };
                 body.extend(
-                    lost.map(|lost| Line::styled(lost, Style::default().fg(ui::warning()))),
+                    self.lost_comments()
+                        .map(|lost| Line::styled(lost, Style::default().fg(ui::warning()))),
                 );
                 let height = body.len() as u16 + 3;
                 render_popup(
@@ -495,6 +516,18 @@ pub(super) fn same_refs(a: &[String], b: &[String]) -> bool {
 /// enough for those keys, even if `width` is less. The border is cyan, so the
 /// keys' yellow and a dangerous action's red stand out from it, except for an
 /// error's, which is red.
+impl App {
+    /// gclic doesn't keep comments, so quitting or switching repo loses them:
+    /// what to say about that, if there are any.
+    fn lost_comments(&self) -> Option<String> {
+        match self.review.len() {
+            0 => None,
+            1 => Some("Your review's comment will be lost.".to_string()),
+            n => Some(format!("Your review's {n} comments will be lost.")),
+        }
+    }
+}
+
 pub(super) fn render_popup(
     frame: &mut Frame,
     area: Rect,

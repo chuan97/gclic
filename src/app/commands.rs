@@ -567,7 +567,7 @@ impl App {
             }
             return self.open_repo_picker("");
         }
-        let entries = repos::entries(&self.search_root);
+        let entries = self.repo_entries();
         match repos::target(name, &entries) {
             repos::Target::Repo(repo) => self.switch_repo(&repo, true),
             repos::Target::Choose => self.open_repo_picker(name),
@@ -584,12 +584,12 @@ impl App {
     /// search a folder up. Opens as the other pickers do, with `query` as the
     /// search if there is one, and otherwise on the current repo.
     pub(super) fn open_repo_picker(&mut self, query: &str) {
-        let repos = repos::entries(&self.search_root);
+        let repos = self.repo_entries();
         let labels = repos.iter().map(|(label, _)| label.clone()).collect();
         let title = format!("Switch repo, in {}", repos::tilde(&self.search_root));
         let mut picker = Picker::single(&title, labels)
             .with_hints(&repos::PICKER_KEYS)
-            .with_dimmed_folders()
+            .with_item_lines(repos::item_line)
             .typing();
         if !query.is_empty() {
             picker.set_query(query.to_string());
@@ -603,6 +603,13 @@ impl App {
             picker.select_item(&label.clone());
         }
         self.modal = Modal::Picker(picker, PickerUse::Repo(repos));
+    }
+
+    /// What `:cd` offers: the repos under the search folder, and this repo's
+    /// worktrees wherever they are.
+    fn repo_entries(&self) -> Vec<(String, std::path::PathBuf)> {
+        let worktrees = git::worktrees(&self.repo);
+        repos::entries(&self.search_root, &worktrees, Some(self.repo.root()))
     }
 
     /// Makes another repo the one gclic shows and runs git in. Everything
