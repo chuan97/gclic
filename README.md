@@ -132,7 +132,7 @@ Comments last until cleared, or until gclic quits, which says how many would be 
 
 `:` opens a command line at the bottom, for things done now and then rather than all the time. `:cd` lists the git repos in the folder holding the current one, to fuzzy find one and switch to it, with `..` first to search a folder up. `:cd name` switches straight to the repo `name` can only mean, its folder's name or the only one it matches, and otherwise starts the search with `name` typed in. `:cd ..` searches a folder up. Started outside a repo, say in `~/Code`, gclic lists the repos under it to open one, and `:cd` keeps searching there.
 
-A repo with worktrees lists them first, wherever they are, hidden folders inside the repo included: each by its branch, then its place from the main worktree, with `*` on the one you're in and `+` on the others, so `:cd feature` goes to the worktree that has `feature` checked out. Where a row doesn't fit, a path gives way in the middle, so where it starts and its last folder still show.
+A repo with worktrees lists them first, under their own heading, wherever they are, hidden folders inside the repo included, and the repos under another: each worktree by its branch, the one you're in green, then its place from the main worktree, so `:cd feature` goes to the worktree that has `feature` checked out. A search keeps what it finds under the same headings. Where a row doesn't fit, a path gives way in the middle, so where it starts and its last folder still show.
 
 ![Searching for a repo to switch to with :cd](docs/images/switch.svg)
 

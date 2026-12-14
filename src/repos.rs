@@ -3,6 +3,7 @@
 //! the current repo's worktrees, which git keeps.
 
 use crate::git::Worktree;
+use crate::picker::Picker;
 use crate::ui;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -81,18 +82,41 @@ pub fn label(root: &Path, repo: &Path) -> String {
     }
 }
 
-/// What the finder lists for a search folder: `..` for the folder above, if
-/// there is one, then the current repo's worktrees, if it has more than one,
-/// then each repo found, as its label and where it is. A worktree is listed
-/// once, in its group, even where the search finds it too.
-pub fn entries(
-    root: &Path,
-    worktrees: &[Worktree],
-    current: Option<&Path>,
-) -> Vec<(String, PathBuf)> {
-    let up = root
-        .parent()
-        .map(|parent| (UP.to_string(), parent.to_path_buf()));
+/// What the finder lists, and how it's divided.
+pub struct Finder {
+    /// Each entry's label, and where it leads.
+    pub entries: Vec<(String, PathBuf)>,
+    /// The picker's sections, a title and how many entries each: none for a
+    /// repo with no other worktrees, as the list is all repos then.
+    pub sections: Vec<(String, usize)>,
+}
+
+impl Finder {
+    /// The picker to choose from it, titled `title`.
+    pub fn picker(&self, title: &str) -> Picker {
+        let labels = self
+            .entries
+            .iter()
+            .map(|(label, _)| label.clone())
+            .collect();
+        let picker = Picker::single(title, labels)
+            .with_hints(&PICKER_KEYS)
+            .with_item_lines(item_line)
+            .typing();
+        if self.sections.is_empty() {
+            picker
+        } else {
+            picker.with_sections(self.sections.clone())
+        }
+    }
+}
+
+/// What the finder lists for a search folder: the current repo's worktrees,
+/// if it has more than one, then `..` for the folder above, if there is
+/// one, and each repo found, as its label and where it is. With worktrees,
+/// the two are sections of their own. A worktree is listed once, in its
+/// section, even where the search finds it too.
+pub fn finder(root: &Path, worktrees: &[Worktree], current: Option<&Path>) -> Finder {
     let group = if worktrees.len() > 1 {
         worktree_entries(worktrees, current)
     } else {
@@ -102,19 +126,40 @@ pub fn entries(
         .iter()
         .filter_map(|(_, path)| path.canonicalize().ok())
         .collect();
-    let repos = find(root)
+    let up = root
+        .parent()
+        .map(|parent| (UP.to_string(), parent.to_path_buf()));
+    let repos: Vec<(String, PathBuf)> = up
         .into_iter()
-        .filter(|repo| {
-            repo.canonicalize()
-                .map_or(true, |repo| !grouped.contains(&repo))
-        })
-        .map(|repo| (label(root, &repo), repo));
-    up.into_iter().chain(group).chain(repos).collect()
+        .chain(
+            find(root)
+                .into_iter()
+                .filter(|repo| {
+                    repo.canonicalize()
+                        .map_or(true, |repo| !grouped.contains(&repo))
+                })
+                .map(|repo| (label(root, &repo), repo)),
+        )
+        .collect();
+    let sections = match worktrees.first() {
+        Some(main) if !group.is_empty() => vec![
+            (
+                format!("Worktrees of {}", place(&main.path, &main.path)),
+                group.len(),
+            ),
+            (format!("Repos in {}", tilde(root)), repos.len()),
+        ],
+        _ => Vec::new(),
+    };
+    Finder {
+        entries: group.into_iter().chain(repos).collect(),
+        sections,
+    }
 }
 
 /// A repo's worktrees, each labelled by its branch, or where its HEAD is if
-/// detached, then its place from the main worktree: `* ` marks the one gclic
-/// is in, and `+ ` the others, as `git branch` marks their branches.
+/// detached, then a tab and its place from the main worktree, then for the
+/// one gclic is in, a tab and `*`. A branch's name can't hold a tab.
 fn worktree_entries(worktrees: &[Worktree], current: Option<&Path>) -> Vec<(String, PathBuf)> {
     let Some(main) = worktrees.first() else {
         return Vec::new();
@@ -123,28 +168,30 @@ fn worktree_entries(worktrees: &[Worktree], current: Option<&Path>) -> Vec<(Stri
         .iter()
         .map(|worktree| {
             let here = current.is_some_and(|current| same_folder(&worktree.path, current));
-            let mark = if here { '*' } else { '+' };
             let name = match &worktree.branch {
                 Some(branch) => branch.clone(),
                 None => worktree.head.chars().take(7).collect(),
             };
             let place = place(&main.path, &worktree.path);
-            (format!("{mark} {name}  {place}"), worktree.path.clone())
+            let label = if here {
+                format!("{name}\t{place}\t{HERE}")
+            } else {
+                format!("{name}\t{place}")
+            };
+            (label, worktree.path.clone())
         })
         .collect()
 }
 
-/// A worktree's label taken apart: its mark, its branch, and its place.
-/// None for a repo's label. A branch's name has no spaces, so the first two
-/// spaces after it end it.
-fn worktree_parts(label: &str) -> Option<(char, &str, &str)> {
-    let mark = label
-        .chars()
-        .next()
-        .filter(|mark| matches!(mark, '*' | '+'))?;
-    let rest = label.strip_prefix(mark)?.strip_prefix(' ')?;
-    let (name, place) = rest.split_once("  ")?;
-    Some((mark, name, place))
+/// What ends the label of the worktree gclic is in.
+const HERE: &str = "*";
+
+/// A worktree's label taken apart: whether gclic is in it, its branch, and
+/// its place. None for a repo's label.
+fn worktree_parts(label: &str) -> Option<(bool, &str, &str)> {
+    let mut parts = label.split('\t');
+    let (name, place) = (parts.next()?, parts.next()?);
+    Some((parts.next() == Some(HERE), name, place))
 }
 
 /// Where `path` is, as written from the folder `from`: its name if it's
@@ -189,13 +236,13 @@ fn path_spans(path: &str) -> Vec<Span<'_>> {
 /// How the finder shows an entry. A repo's folders are dimmed, its name in
 /// full, the folders giving way in the middle so where they start and end
 /// still shows. A worktree's branch comes first, as it says what's in it,
-/// then its place, which gives way first, down to its last folder, and then
-/// the branch, which keeps its start.
+/// green for the one gclic is in, then its place, which gives way first,
+/// down to its last folder, and then the branch, which keeps its start.
 pub fn item_line(label: &str, width: usize) -> Line<'_> {
     if label == UP {
         return Line::raw(label);
     }
-    let Some((mark, name, place)) = worktree_parts(label) else {
+    let Some((here, name, place)) = worktree_parts(label) else {
         let spans = path_spans(label);
         let folders = if spans.len() > 1 {
             vec![(0, 1)]
@@ -204,17 +251,15 @@ pub fn item_line(label: &str, width: usize) -> Line<'_> {
         };
         return ui::fit_middle(Line::from(spans), &folders, width);
     };
-    let style = if mark == '*' {
+    // The one gclic is in as the Branches pane shows the checked-out branch.
+    let style = if here {
         Style::default()
             .fg(Color::Green)
             .add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
-    let mut spans = vec![
-        Span::styled(format!("{mark} {name}"), style),
-        Span::raw("  "),
-    ];
+    let mut spans = vec![Span::styled(name, style), Span::raw("  ")];
     let place = path_spans(place);
     let has_folders = place.len() > 1;
     spans.extend(place);
@@ -368,14 +413,15 @@ mod tests {
     fn the_list_starts_with_the_way_up() {
         let root = scratch("entries");
         repo(&root.join("a"), "ref: refs/heads/main\n");
-        let entries = entries(&root, &[], None);
+        let entries = finder(&root, &[], None).entries;
         assert_eq!(
             entries[0],
             (UP.to_string(), root.parent().unwrap().to_path_buf())
         );
         assert_eq!(entries[1], ("a".to_string(), root.join("a")));
         assert!(
-            super::entries(Path::new("/"), &[], None)
+            super::finder(Path::new("/"), &[], None)
+                .entries
                 .iter()
                 .all(|(label, _)| label != UP)
         );
@@ -452,24 +498,35 @@ mod tests {
             worktree(&root.join("app/.claude/worktrees/otter"), Some("fix")),
             worktree(&root.join("app/.claude/worktrees/lynx"), None),
         ];
-        let labels: Vec<String> = entries(&root, &worktrees, Some(&root.join("app")))
-            .into_iter()
-            .map(|(label, _)| label)
+        let finder = finder(&root, &worktrees, Some(&root.join("app")));
+        let labels: Vec<&str> = finder
+            .entries
+            .iter()
+            .map(|(label, _)| label.as_str())
             .collect();
         assert_eq!(
             labels,
             [
+                "main\tapp\t*",
+                "feature\t../app-feature",
+                "fix\t.claude/worktrees/otter",
+                "0123456\t.claude/worktrees/lynx",
                 UP,
-                "* main  app",
-                "+ feature  ../app-feature",
-                "+ fix  .claude/worktrees/otter",
-                "+ 0123456  .claude/worktrees/lynx",
                 "other",
             ]
         );
-        // A repo with only its main worktree lists none.
-        let alone = entries(&root, &worktrees[..1], Some(&root.join("app")));
-        assert_eq!(alone[1].0, "app");
+        assert_eq!(
+            finder.sections,
+            [
+                ("Worktrees of app".to_string(), 4),
+                (format!("Repos in {}", tilde(&root)), 2),
+            ]
+        );
+        // A repo with only its main worktree lists none, and no sections.
+        let alone = super::finder(&root, &worktrees[..1], Some(&root.join("app")));
+        assert_eq!(alone.entries[0].0, UP);
+        assert_eq!(alone.entries[1].0, "app");
+        assert!(alone.sections.is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -485,7 +542,7 @@ mod tests {
     #[test]
     fn a_worktree_can_be_named_by_its_branch() {
         let mut entries = listed(&["app"]);
-        entries.push(("+ fix-login  .claude/worktrees/otter".into(), "/wt".into()));
+        entries.push(("fix-login\t.claude/worktrees/otter".into(), "/wt".into()));
         assert_eq!(target("fix-login", &entries), Target::Repo("/wt".into()));
     }
 
@@ -498,22 +555,26 @@ mod tests {
 
     #[test]
     fn a_long_place_gives_way_in_the_middle_before_the_branch() {
-        let label = "+ fix-the-login-redirect  .claude/worktrees/brave-otter";
-        assert_eq!(text(&item_line(label, 80)), label);
+        let label = "fix-the-login-redirect\t.claude/worktrees/brave-otter";
+        assert_eq!(
+            text(&item_line(label, 80)),
+            "fix-the-login-redirect  .claude/worktrees/brave-otter"
+        );
         // The folders give way in the middle.
         assert_eq!(
-            text(&item_line(label, 48)),
-            "+ fix-the-login-redirect  .clau…rees/brave-otter"
+            text(&item_line(label, 46)),
+            "fix-the-login-redirect  .clau…rees/brave-otter"
         );
         // Down to the last folder, then the branch keeps its start.
         assert_eq!(
-            text(&item_line(label, 37)),
-            "+ fix-the-login-redirect  brave-otter"
+            text(&item_line(label, 35)),
+            "fix-the-login-redirect  brave-otter"
         );
-        assert_eq!(
-            text(&item_line(label, 30)),
-            "+ fix-the-login-…  brave-otter"
-        );
+        assert_eq!(text(&item_line(label, 28)), "fix-the-login-…  brave-otter");
+        // The one gclic is in is green, as the checked-out branch is.
+        let here = item_line("main\tapp\t*", 80);
+        assert_eq!(text(&here), "main  app");
+        assert_eq!(here.spans[0].style.fg, Some(Color::Green));
     }
 
     #[test]

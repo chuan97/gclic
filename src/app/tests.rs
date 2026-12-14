@@ -1103,19 +1103,24 @@ fn the_finder_lists_the_repo_s_worktrees_with_their_branches() {
     let labels: Vec<&str> = repos.iter().map(|(label, _)| label.as_str()).collect();
     let name = repo.root().file_name().unwrap().to_string_lossy();
     assert!(
-        labels.contains(&format!("+ main  {name}").as_str()),
+        labels.contains(&format!("main\t{name}").as_str()),
         "{labels:?}"
     );
     // On the one gclic is in.
     assert_eq!(
         picker.highlighted().map(String::as_str),
-        Some("* feature  .claude/worktrees/otter")
+        Some("feature\t.claude/worktrees/otter\t*")
     );
+    // Not all of it is repos now, so it doesn't say so, and sections do.
     let shown = screen(&mut app);
+    assert!(shown.contains("Switch to"), "{shown}");
+    assert!(!shown.contains("Switch repo"), "{shown}");
+    assert!(shown.contains(&format!("Worktrees of {name}")), "{shown}");
     assert!(
-        shown.contains("* feature  .claude/worktrees/otter"),
+        shown.contains("  feature  .claude/worktrees/otter"),
         "{shown}"
     );
+    assert!(shown.contains("Repos in "), "{shown}");
 }
 
 #[test]

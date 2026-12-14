@@ -76,6 +76,19 @@ pub struct Picker {
     /// When set, the items listed instead of the query's fuzzy matches, e.g.
     /// the branches holding a commit whose sha was searched.
     only: Option<Vec<String>>,
+    /// Titles that divide the list, when set: the list is in sections, each
+    /// item in the one of the index here. Matches stay in their section, and
+    /// a section's title shows above those it has.
+    sections: Vec<String>,
+    section_of: Vec<usize>,
+}
+
+/// A row of the list as drawn: a section's title, or a match, by its
+/// position among the matches.
+#[derive(Debug, PartialEq)]
+enum Row {
+    Title(usize),
+    Match(usize),
 }
 
 impl Picker {
@@ -94,6 +107,8 @@ impl Picker {
             typing: false,
             item_lines: None,
             only: None,
+            sections: Vec::new(),
+            section_of: Vec::new(),
         }
     }
 
@@ -133,6 +148,26 @@ impl Picker {
             item_lines: Some(item_lines),
             ..self
         }
+    }
+
+    /// Divides the list into sections, each a title and how many items, the
+    /// items being in order. The titles are drawn dimmed, never selected, so
+    /// `j` and `k` pass over them, and the search doesn't look at them. While
+    /// searching, matches stay in their section, best first within it, and a
+    /// section with none hides its title.
+    pub fn with_sections(mut self, sections: Vec<(String, usize)>) -> Picker {
+        debug_assert_eq!(
+            sections.iter().map(|(_, count)| count).sum::<usize>(),
+            self.items.len()
+        );
+        self.section_of = sections
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (_, count))| std::iter::repeat_n(index, *count))
+            .collect();
+        self.sections = sections.into_iter().map(|(title, _)| title).collect();
+        self.update_matches();
+        self
     }
 
     pub fn accepts_free_text(&self) -> bool {
@@ -189,10 +224,13 @@ impl Picker {
         self.cursor.index
     }
 
-    /// Replaces the list, keeping the cursor on the same item if it's still there.
+    /// Replaces the list, keeping the cursor on the same item if it's still
+    /// there. The sections go, as they counted the old items.
     pub fn set_items(&mut self, items: Vec<String>) {
         let highlighted = self.highlighted().cloned();
         self.items = items;
+        self.sections.clear();
+        self.section_of.clear();
         self.update_matches();
         if let Some(item) = highlighted {
             self.select_item(&item);
@@ -221,8 +259,10 @@ impl Picker {
             .enumerate()
             .filter_map(|(i, item)| Some((fuzzy_score(&self.query, item)?, i)))
             .collect();
-        // Stable sort, so equal scores keep the original order.
-        scored.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
+        // Stable sort, so equal scores keep the original order. Each match
+        // stays in its section, if the list has them.
+        let section = |i: usize| self.section_of.get(i).copied().unwrap_or(0);
+        scored.sort_by_key(|&(score, i)| (section(i), std::cmp::Reverse(score)));
         self.matches = scored.into_iter().map(|(_, i)| i).collect();
     }
 
@@ -348,20 +388,28 @@ impl Picker {
             height: inner.height - 1,
             ..inner
         };
-        let scroll = self
-            .cursor
-            .scroll_to(self.cursor.index, list.height as usize);
-        let lines: Vec<Line> = self
-            .matches
+        let rows = self.rows();
+        let height = list.height as usize;
+        let at = |wanted: &Row| rows.iter().position(|row| row == wanted);
+        let selected = at(&Row::Match(self.cursor.index)).unwrap_or(0);
+        // The first of a section brings its title into view too.
+        let first_in_section = selected > 0 && matches!(rows[selected - 1], Row::Title(_));
+        self.cursor
+            .scroll_to(selected - usize::from(first_in_section), height);
+        let scroll = self.cursor.scroll_to(selected, height);
+        let width = list.width as usize;
+        let lines: Vec<Line> = rows
             .iter()
-            .enumerate()
             .skip(scroll)
-            .map(|(row, &item)| {
-                self.item_line(
-                    &self.items[item],
-                    row == self.cursor.index,
-                    list.width as usize,
-                )
+            .map(|row| match *row {
+                Row::Title(section) => Line::styled(
+                    ui::shorten_middle(&self.sections[section], width),
+                    Style::default().fg(ui::DIM),
+                ),
+                Row::Match(position) => {
+                    let item = &self.items[self.matches[position]];
+                    self.item_line(item, position == self.cursor.index, width)
+                }
             })
             .collect();
         if lines.is_empty() {
@@ -374,6 +422,22 @@ impl Picker {
         } else {
             ui::render_lines(frame, list, lines);
         }
+    }
+
+    /// The rows drawn: the matches, each section's title above the first of
+    /// its matches, if the list has sections.
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let mut section = None;
+        for (position, &item) in self.matches.iter().enumerate() {
+            let this = self.section_of.get(item).copied();
+            if this.is_some() && this != section {
+                rows.extend(this.map(Row::Title));
+                section = this;
+            }
+            rows.push(Row::Match(position));
+        }
+        rows
     }
 
     /// The hints for the border. `i` only shows with a search in the box and
@@ -416,8 +480,11 @@ impl Picker {
         frame.render_widget(Line::from(query), area);
     }
 
-    /// An item's row, as `item_lines` draws it, if set.
+    /// An item's row, as `item_lines` draws it, if set. Under a section's
+    /// title, it's indented, to read as the section's.
     fn item_line<'a>(&self, item: &'a str, selected: bool, width: usize) -> Line<'a> {
+        let indent = if self.sections.is_empty() { 0 } else { 2 };
+        let width = width.saturating_sub(indent);
         let line = match self.item_lines.filter(|_| !self.multi) {
             Some(item_lines) => item_lines(item, width),
             None => {
@@ -433,6 +500,13 @@ impl Picker {
                 spans.push(Span::raw(item));
                 Line::from(spans)
             }
+        };
+        let line = if indent > 0 {
+            let mut spans = vec![Span::raw(" ".repeat(indent))];
+            spans.extend(line.spans);
+            Line::from(spans)
+        } else {
+            line
         };
         // A picker is focused whenever it shows.
         ui::selected(line, selected, true)
@@ -463,6 +537,87 @@ mod tests {
         assert_eq!(picker.shown_hints(), hints);
         picker.handle_key(KeyEvent::from(KeyCode::Char('i')));
         assert!(picker.shown_hints().is_empty()); // typing: "esc done" is in the box
+    }
+
+    fn sectioned() -> Picker {
+        let items = ["main", "feature", "..", "app", "fix-tools"];
+        Picker::single("t", items.iter().map(|item| item.to_string()).collect())
+            .with_sections(vec![("Worktrees".into(), 2), ("Repos".into(), 3)])
+    }
+
+    #[test]
+    fn sections_have_their_titles_above_their_items() {
+        let picker = sectioned();
+        use Row::*;
+        assert_eq!(
+            picker.rows(),
+            [
+                Title(0),
+                Match(0),
+                Match(1),
+                Title(1),
+                Match(2),
+                Match(3),
+                Match(4)
+            ]
+        );
+        // j and k only go through the items.
+        assert_eq!(picker.highlighted().map(String::as_str), Some("main"));
+    }
+
+    #[test]
+    fn a_search_keeps_matches_in_their_sections_and_hides_empty_ones() {
+        let mut picker = sectioned();
+        // fix-tools matches best, but stays among the repos, after feature.
+        picker.set_query("f".to_string());
+        assert_eq!(picker.matched_items(), ["feature", "fix-tools"]);
+        use Row::*;
+        assert_eq!(picker.rows(), [Title(0), Match(0), Title(1), Match(1)]);
+        picker.set_query("app".to_string());
+        assert_eq!(picker.rows(), [Title(1), Match(0)]);
+    }
+
+    #[test]
+    fn a_picker_without_sections_has_no_titles() {
+        let mut picker = sectioned();
+        picker.set_items(vec!["a".into(), "b".into()]);
+        assert_eq!(picker.rows(), [Row::Match(0), Row::Match(1)]);
+    }
+
+    #[test]
+    fn scrolling_to_a_sections_first_item_shows_its_title() {
+        let mut picker = sectioned();
+        let draw = |picker: &mut Picker| {
+            // Three rows of list: the borders and the search take three.
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(30, 6)).unwrap();
+            terminal
+                .draw(|frame| picker.render(frame, frame.area()))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..buffer.area.height)
+                .map(|y| {
+                    (0..buffer.area.width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for _ in 0..4 {
+            picker.handle_key(key(KeyCode::Down));
+        }
+        let shown = draw(&mut picker);
+        assert!(
+            !shown.contains("Repos"),
+            "scrolled down to fix-tools: {shown}"
+        );
+        for _ in 0..2 {
+            picker.handle_key(key(KeyCode::Up));
+        }
+        assert_eq!(picker.highlighted().map(String::as_str), Some(".."));
+        let shown = draw(&mut picker);
+        assert!(shown.contains("Repos") && shown.contains(".."), "{shown}");
     }
 
     #[test]

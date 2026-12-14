@@ -29,7 +29,7 @@ mod worker;
 use anyhow::Result;
 use app::App;
 use git::Repo;
-use picker::{Outcome, Picker};
+use picker::Outcome;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::path::{Path, PathBuf};
@@ -108,16 +108,9 @@ fn choose_repo(
 ) -> Result<Option<(PathBuf, PathBuf)>> {
     let finder = |root: &Path| {
         // Outside a repo, there are no worktrees of its own to list.
-        let repos = repos::entries(root, &[], None);
-        let labels = repos.iter().map(|(label, _)| label.clone()).collect();
+        let finder = repos::finder(root, &[], None);
         let title = format!("Open a repo, in {}", repos::tilde(root));
-        (
-            Picker::single(&title, labels)
-                .with_hints(&repos::PICKER_KEYS)
-                .with_item_lines(repos::item_line)
-                .typing(),
-            repos,
-        )
+        (finder.picker(&title), finder.entries)
     };
     let (mut picker, mut repos) = finder(&root);
     // gg goes to the top, as everywhere: the first g waits for the second.
