@@ -195,6 +195,14 @@ pub enum Confirm {
     DeleteComment(usize),
     /// D on the Review tab: every comment.
     ClearReview,
+    /// enter on a branch checked out in another worktree: switching there,
+    /// as `:cd` would, since it can't be checked out here too.
+    SwitchWorktree {
+        branch: String,
+        folder: std::path::PathBuf,
+        /// Where it is, as the Branches pane shows it.
+        place: String,
+    },
 }
 
 /// The panes on the left. Each tab has its own: Branches, Changes and Graph

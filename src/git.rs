@@ -1006,9 +1006,9 @@ pub fn operation_in_progress(repo: &Repo) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-/// Where a branch is checked out, if that's another worktree than this one:
-/// `../name` when it's next to this one, as worktrees usually are, or else the
-/// whole path. None for this worktree.
+/// Where a branch is checked out, if that's another worktree than this one,
+/// as `crate::repos::place` writes it from here: `../name` next to this one,
+/// `.claude/worktrees/name` inside it. None for this worktree.
 pub fn other_worktree(repo: &Repo, path: &str) -> Option<String> {
     let here = repo.root.canonicalize().ok()?;
     let there = Path::new(path)
@@ -1017,10 +1017,54 @@ pub fn other_worktree(repo: &Repo, path: &str) -> Option<String> {
     if there == here {
         return None;
     }
-    match (there.parent(), here.parent(), there.file_name()) {
-        (Some(a), Some(b), Some(name)) if a == b => Some(format!("../{}", name.to_string_lossy())),
-        _ => Some(path.to_string()),
-    }
+    Some(crate::repos::place(&here, &there))
+}
+
+/// One of a repo's worktrees, as `git worktree list` has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    /// The branch checked out in it, without `refs/heads/`. None when
+    /// detached.
+    pub branch: Option<String>,
+    /// Its HEAD's sha, to say where a detached one is.
+    pub head: String,
+}
+
+/// The repo's worktrees, the main one first, as git lists them. Those whose
+/// folder is gone, which `git worktree prune` would remove, and a bare repo,
+/// which has no folder to open, are left out.
+pub fn worktrees(repo: &Repo) -> Vec<Worktree> {
+    try_run(repo, &["worktree", "list", "--porcelain"])
+        .map(|text| parse_worktrees(&text))
+        .unwrap_or_default()
+}
+
+fn parse_worktrees(text: &str) -> Vec<Worktree> {
+    text.split("\n\n")
+        .filter_map(|record| {
+            let mut path = None;
+            let mut branch = None;
+            let mut head = String::new();
+            for line in record.lines() {
+                let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+                match key {
+                    "worktree" => path = Some(PathBuf::from(value)),
+                    "HEAD" => head = value.to_string(),
+                    "branch" => {
+                        branch = Some(value.strip_prefix("refs/heads/").unwrap_or(value).into())
+                    }
+                    "bare" | "prunable" => return None,
+                    _ => {}
+                }
+            }
+            Some(Worktree {
+                path: path?,
+                branch,
+                head,
+            })
+        })
+        .collect()
 }
 
 /// The checked-out branch. None on a detached HEAD.
@@ -1770,5 +1814,25 @@ mod tests {
         );
         assert_eq!(files[1].lines, Lines::Binary);
         assert_eq!(files[2].lines, Lines::Unknown);
+    }
+
+    #[test]
+    fn worktrees_are_read_from_porcelain_leaving_out_bare_and_gone_ones() {
+        let text = "worktree /code/app\nHEAD aaa\nbranch refs/heads/main\n\n\
+worktree /code/app-wt\nHEAD bbb\ndetached\n\n\
+worktree /code/gone\nHEAD ccc\nbranch refs/heads/old\nprunable gitdir file points to non-existent location\n\n\
+worktree /code/bare.git\nbare\n";
+        let worktree = |path: &str, branch: Option<&str>, head: &str| Worktree {
+            path: PathBuf::from(path),
+            branch: branch.map(str::to_string),
+            head: head.to_string(),
+        };
+        assert_eq!(
+            parse_worktrees(text),
+            [
+                worktree("/code/app", Some("main"), "aaa"),
+                worktree("/code/app-wt", None, "bbb"),
+            ]
+        );
     }
 }

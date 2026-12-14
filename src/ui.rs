@@ -165,7 +165,23 @@ pub fn shorten_middle(text: &str, width: usize) -> String {
 /// counts or an author, still shows. Each `(span, keep)` in `shrinkable` is
 /// cut short in turn, as far as needed, down to `keep` characters after its
 /// leading spaces. A span allowed to keep nothing goes, spaces and all.
-pub fn fit<'a>(mut line: Line<'a>, shrinkable: &[(usize, usize)], width: usize) -> Line<'a> {
+pub fn fit<'a>(line: Line<'a>, shrinkable: &[(usize, usize)], width: usize) -> Line<'a> {
+    fit_with(line, shrinkable, width, shorten)
+}
+
+/// The same as `fit`, cutting each span from its middle instead, so both its
+/// ends still show, as for a path, where both the start and the last folders
+/// say where it is.
+pub fn fit_middle<'a>(line: Line<'a>, shrinkable: &[(usize, usize)], width: usize) -> Line<'a> {
+    fit_with(line, shrinkable, width, shorten_middle)
+}
+
+fn fit_with<'a>(
+    mut line: Line<'a>,
+    shrinkable: &[(usize, usize)],
+    width: usize,
+    cut: fn(&str, usize) -> String,
+) -> Line<'a> {
     for &(index, keep) in shrinkable {
         let over = line.width().saturating_sub(width);
         if over == 0 {
@@ -185,7 +201,7 @@ pub fn fit<'a>(mut line: Line<'a>, shrinkable: &[(usize, usize)], width: usize) 
         span.content = if room == 0 {
             String::new()
         } else {
-            format!("{gap}{}", shorten(text, room))
+            format!("{gap}{}", cut(text, room))
         }
         .into();
     }

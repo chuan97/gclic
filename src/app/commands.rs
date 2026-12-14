@@ -567,7 +567,7 @@ impl App {
             }
             return self.open_repo_picker("");
         }
-        let entries = repos::entries(&self.search_root);
+        let entries = self.repo_finder().entries;
         match repos::target(name, &entries) {
             repos::Target::Repo(repo) => self.switch_repo(&repo, true),
             repos::Target::Choose => self.open_repo_picker(name),
@@ -584,16 +584,18 @@ impl App {
     /// search a folder up. Opens as the other pickers do, with `query` as the
     /// search if there is one, and otherwise on the current repo.
     pub(super) fn open_repo_picker(&mut self, query: &str) {
-        let repos = repos::entries(&self.search_root);
-        let labels = repos.iter().map(|(label, _)| label.clone()).collect();
-        let title = format!("Switch repo, in {}", repos::tilde(&self.search_root));
-        let mut picker = Picker::single(&title, labels)
-            .with_hints(&repos::PICKER_KEYS)
-            .with_dimmed_folders()
-            .typing();
+        let finder = self.repo_finder();
+        // With worktrees, not all of it is repos: the sections say which.
+        let title = if finder.sections.is_empty() {
+            format!("Switch repo, in {}", repos::tilde(&self.search_root))
+        } else {
+            "Switch to".to_string()
+        };
+        let mut picker = finder.picker(&title);
         if !query.is_empty() {
             picker.set_query(query.to_string());
         }
+        let repos = finder.entries;
         let current = self.repo.root();
         if query.is_empty()
             && let Some((label, _)) = repos
@@ -603,6 +605,13 @@ impl App {
             picker.select_item(&label.clone());
         }
         self.modal = Modal::Picker(picker, PickerUse::Repo(repos));
+    }
+
+    /// What `:cd` offers: the repos under the search folder, and this repo's
+    /// worktrees wherever they are.
+    fn repo_finder(&self) -> repos::Finder {
+        let worktrees = git::worktrees(&self.repo);
+        repos::finder(&self.search_root, &worktrees, Some(self.repo.root()))
     }
 
     /// Makes another repo the one gclic shows and runs git in. Everything
