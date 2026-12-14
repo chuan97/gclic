@@ -248,6 +248,23 @@ pub fn gg(pending: &mut bool, key: KeyEvent) -> Option<KeyEvent> {
     Some(key)
 }
 
+/// Typing into `text`, the same in every search and text box: a character
+/// typed without ctrl goes at the end, and backspace takes the last one off.
+/// Whether `key` was one of those, so that the text may have changed.
+pub fn type_into(text: &mut String, key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Backspace => {
+            text.pop();
+            true
+        }
+        KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            text.push(ch);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// A cursor in a list, and the scroll that keeps it on screen. j and k stop
 /// at the ends, as in a Vim buffer, and gg and G go to them, the same in
 /// every list.
@@ -761,6 +778,22 @@ mod tests {
         assert_eq!(gg(&mut pending, g), None);
         assert_eq!(gg(&mut pending, j), None);
         assert!(!pending);
+    }
+
+    #[test]
+    fn typing_adds_characters_and_backspace_takes_them_off_but_ctrl_types_nothing() {
+        let mut text = String::new();
+        assert!(type_into(&mut text, KeyEvent::from(KeyCode::Char('a'))));
+        assert!(type_into(&mut text, KeyEvent::from(KeyCode::Char(' '))));
+        assert_eq!(text, "a ");
+        let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        assert!(!type_into(&mut text, ctrl_s));
+        assert!(!type_into(&mut text, KeyEvent::from(KeyCode::Enter)));
+        assert_eq!(text, "a ");
+        for _ in 0..3 {
+            assert!(type_into(&mut text, KeyEvent::from(KeyCode::Backspace)));
+        }
+        assert_eq!(text, "");
     }
 
     #[test]

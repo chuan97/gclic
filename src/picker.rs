@@ -286,14 +286,9 @@ impl Picker {
             // esc closes it, as there's nothing to keep.
             KeyCode::Esc if self.typing && self.query.is_empty() => return Outcome::Cancelled,
             KeyCode::Esc if self.typing => self.typing = false,
-            KeyCode::Backspace if self.typing => {
-                self.query.pop();
-                self.update_matches();
-            }
-            KeyCode::Char(ch) if self.typing && !ctrl => {
-                self.query.push(ch);
-                self.update_matches();
-            }
+            // Typed into the query, which is matched again. Keys that type
+            // nothing, such as ctrl and a letter, go on to the arms below.
+            _ if self.typing && ui::type_into(&mut self.query, key) => self.update_matches(),
 
             // Navigation mode, after esc, or the Branches pane's search.
             KeyCode::Esc => return Outcome::Cancelled,
