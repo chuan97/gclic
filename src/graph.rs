@@ -8,7 +8,7 @@ use crate::git::{self, Branch, Commit, DiffSource, FileEntry, Repo, Stash};
 use crate::ui;
 use anyhow::Result;
 use ratatui::Frame;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -616,15 +616,11 @@ impl GraphPanel {
         self.search_on = false;
         match key.code {
             KeyCode::Enter | KeyCode::Esc => self.typing = false,
-            KeyCode::Backspace => {
-                self.search.pop();
-                self.go_to_first_match();
+            _ => {
+                if ui::type_into(&mut self.search, key) {
+                    self.go_to_first_match();
+                }
             }
-            KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.search.push(ch);
-                self.go_to_first_match();
-            }
-            _ => {}
         }
     }
 

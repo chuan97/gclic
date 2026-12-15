@@ -97,11 +97,9 @@ impl App {
                 return;
             }
             KeyCode::Enter => comment.draft.push('\n'),
-            KeyCode::Backspace => {
-                comment.draft.pop();
+            _ => {
+                ui::type_into(&mut comment.draft, key);
             }
-            KeyCode::Char(ch) if !ctrl => comment.draft.push(ch),
-            _ => {}
         }
         self.modal = Modal::CommentBox(comment);
     }

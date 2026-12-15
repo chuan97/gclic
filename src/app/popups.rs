@@ -78,11 +78,9 @@ impl App {
                 }
             }
             KeyCode::Enter => self.commit_draft.push('\n'),
-            KeyCode::Backspace => {
-                self.commit_draft.pop();
+            _ => {
+                ui::type_into(&mut self.commit_draft, key);
             }
-            KeyCode::Char(ch) if !ctrl => self.commit_draft.push(ch),
-            _ => {}
         }
         self.modal = Modal::CommitBox;
     }

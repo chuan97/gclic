@@ -241,15 +241,10 @@ impl App {
                 self.modal = Modal::Command(line);
             }
             KeyCode::Backspace if line.is_empty() => {}
-            KeyCode::Backspace => {
-                line.pop();
+            _ => {
+                ui::type_into(&mut line, key);
                 self.modal = Modal::Command(line);
             }
-            KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                line.push(ch);
-                self.modal = Modal::Command(line);
-            }
-            _ => self.modal = Modal::Command(line),
         }
     }
 
