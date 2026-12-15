@@ -27,3 +27,9 @@ publish-jobs = ["homebrew"]
 # %USERPROFILE%\.local\bin on Windows, which they add to the PATH.
 install-path = "~/.local/bin"
 install-updater = false
+
+# Both Macs build on the current Apple Silicon image, the Intel one by cross
+# compiling: GitHub stops handing out runners for older macOS images.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-26"
+x86_64-apple-darwin = { runner = "macos-26", host = "aarch64-apple-darwin" }
