@@ -176,6 +176,18 @@ end)
 check("the sidebar stays", side() ~= nil and vim.api.nvim_win_get_buf(side()) == term())
 check("the code window has the file", vim.fn.bufname(vim.api.nvim_win_get_buf(code)):find("notes.txt") ~= nil)
 
+-- The mouse over the sidebar scrolls it while the code has the focus, and the
+-- plugin puts it back. Headless, Neovim has no mouse, nor says what scrolled.
+local function top()
+  return vim.fn.getwininfo(side())[1].topline
+end
+vim.api.nvim_win_call(side(), function()
+  vim.fn.winrestview({ topline = 13, lnum = 13 })
+end)
+check("the sidebar can be scrolled from the code", top() == 13)
+vim.api.nvim_exec_autocmds("WinScrolled", {})
+check("scrolled from the code, the sidebar goes back", top() == 1 and vim.api.nvim_get_current_win() == code)
+
 -- o from the whole editor: back to the sidebar, and the file beside it.
 vim.api.nvim_set_current_win(side())
 keys("z")

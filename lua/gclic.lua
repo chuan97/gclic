@@ -465,6 +465,24 @@ local function pin(win)
   end)
 end
 
+--- Puts gclic's screen back in its window after something scrolled it there
+--- while the focus was elsewhere: the mouse, which scrolls the window it's
+--- over, whichever has the focus, and only obeys the mappings of the one that
+--- does. In focus, Neovim's terminal keeps to the live screen itself.
+local function unscroll()
+  for _, win in ipairs({ state.side or 0, state.win or 0 }) do
+    if win ~= 0 and valid(win) and win ~= vim.api.nvim_get_current_win()
+      and vim.api.nvim_win_get_buf(win) == state.buf then
+      local top = math.max(1, vim.api.nvim_buf_line_count(state.buf) - vim.api.nvim_win_get_height(win) + 1)
+      vim.api.nvim_win_call(win, function()
+        if vim.fn.winsaveview().topline ~= top then
+          vim.fn.winrestview({ topline = top, leftcol = 0, skipcol = 0 })
+        end
+      end)
+    end
+  end
+end
+
 -- The file trees' windows, by filetype, besides Snacks's explorer, which
 -- Snacks lists.
 local TREES = { ["neo-tree"] = true, NvimTree = true }
@@ -870,7 +888,8 @@ function M.show()
   -- up, down or sideways, would leave terminal mode and scroll the window,
   -- shifting gclic's screen and sending its keys to Neovim. A trackpad keeps
   -- scrolling for a moment after a flick, into gclic if it opens meanwhile.
-  -- So in gclic's window, the mouse does nothing.
+  -- So in gclic's window, the mouse does nothing. From another window it can
+  -- still scroll this one, which `unscroll` undoes.
   local mouse = { "LeftMouse", "LeftDrag", "LeftRelease", "2-LeftMouse", "RightMouse", "MiddleMouse" }
   for _, wheel in ipairs({ "ScrollWheelUp", "ScrollWheelDown", "ScrollWheelLeft", "ScrollWheelRight" }) do
     for _, modifier in ipairs({ "", "S-", "C-", "M-" }) do
@@ -1013,6 +1032,11 @@ function M.setup(opts)
     })
     M.refresh_accent()
   end
+  -- Before Neovim draws the scrolled window, so it never shows shifted.
+  vim.api.nvim_create_autocmd("WinScrolled", {
+    group = vim.api.nvim_create_augroup("gclic_scroll", { clear = true }),
+    callback = unscroll,
+  })
   -- The windows follow the terminal's size, and gclic redraws to fit them.
   vim.api.nvim_create_autocmd("VimResized", {
     group = vim.api.nvim_create_augroup("gclic", { clear = true }),
