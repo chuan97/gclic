@@ -577,6 +577,23 @@ impl DiffPane {
         longest_line(&self.rows).saturating_sub(self.text_width)
     }
 
+    /// The sideways scroll that shows the end of the active line, for `$`:
+    /// none if it fits. Side by side, that's the longer of its two sides.
+    fn shift_to_end(&self) -> usize {
+        let length = |cell: &Option<Cell>| cell.as_ref().map_or(0, |c| c.text.chars().count());
+        let end = match self
+            .items
+            .get(self.active)
+            .map(|&item| (item, &self.rows[item.row()]))
+        {
+            Some((Item::Old(_), Row::Lines { left, .. })) => length(left),
+            Some((Item::New(_), Row::Lines { right, .. })) => length(right),
+            Some((Item::Row(_), Row::Lines { left, right })) => length(left).max(length(right)),
+            _ => 0,
+        };
+        end.saturating_sub(self.text_width)
+    }
+
     fn title(&self) -> String {
         let title = match &self.source {
             DiffSource::Unstaged(path) => format!(" {path} "),
@@ -707,6 +724,8 @@ impl DiffPane {
             KeyCode::Char('l') | KeyCode::Right => {
                 self.shift = (self.shift + SIDE_STEP).min(self.max_shift());
             }
+            KeyCode::Char('0') | KeyCode::Home => self.shift = 0,
+            KeyCode::Char('$') | KeyCode::End => self.shift = self.shift_to_end(),
             // Between changes rather than hunks, so it still works when a whole
             // file is one hunk. From inside a change, N goes to its start.
             KeyCode::Char('n') => {
@@ -1279,6 +1298,38 @@ mod tests {
         assert_eq!(pane.shift, 6);
         pane.handle_key(KeyEvent::from(KeyCode::Char('h')));
         assert_eq!(pane.shift, 2);
+    }
+
+    #[test]
+    fn zero_and_dollar_scroll_to_the_start_and_the_end_of_the_active_line() {
+        let mut pane = pane_with_rows(1, 10);
+        let line = |number, old: usize, new: usize| Row::Lines {
+            left: cell(number, &"x".repeat(old), true),
+            right: cell(number, &"x".repeat(new), true),
+        };
+        pane.set_rows(vec![line(1, 10, 7), line(2, 3, 2), line(3, 50, 50)]);
+        pane.text_width = 4;
+        let press = |pane: &mut DiffPane, ch| pane.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+        // Side by side, the longer side's end.
+        pane.set_split(true);
+        press(&mut pane, '$');
+        assert_eq!(pane.shift, 6);
+        press(&mut pane, '0');
+        assert_eq!(pane.shift, 0);
+        // A line that fits shows from its start.
+        press(&mut pane, 'l');
+        press(&mut pane, 'j');
+        press(&mut pane, '$');
+        assert_eq!(pane.shift, 0);
+        // Unified, each side is a line of its own.
+        pane.set_split(false);
+        pane.active = 0;
+        press(&mut pane, '$');
+        assert_eq!(pane.shift, 6);
+        // Past the three removed lines, to the first added one.
+        pane.active = 3;
+        press(&mut pane, '$');
+        assert_eq!(pane.shift, 3);
     }
 
     #[test]

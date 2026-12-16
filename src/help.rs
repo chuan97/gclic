@@ -129,6 +129,7 @@ const RIGHT: &[Section] = &[
                 "undo the last staging or discard, redo it, in a file's changes",
             ),
             ("h l", "scroll sideways"),
+            ("0 $", "scroll to the start/end of the line"),
             ("e", "whole file, or just the changes, from any pane"),
             ("s", "side by side, or unified, from any pane"),
             ("gc gC", "comment on the line, on the file"),
