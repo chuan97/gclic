@@ -338,44 +338,58 @@ pub fn reach_masks(commits: &[Commit], tips: &[String]) -> Vec<u64> {
     masks
 }
 
-/// One color per ref, where refs with the same key share a color. The key is
-/// the branch name without its remote, so `feature` and `origin/feature` match.
-/// The exception is when one branch is all that's selected: telling it apart
-/// from its remote is then the point of the view, so each ref gets its own color.
-fn ref_colors(keys: &[String]) -> Vec<Color> {
+/// The branch each ref belongs to, numbered in the order they come. Refs with
+/// the same key are one branch, the key being the branch name without its
+/// remote, so `feature` and `origin/feature` match. The exception is when one
+/// branch is all that's selected: telling it apart from its remote is then the
+/// point of the view, so each ref counts as a branch of its own.
+fn ref_branches(keys: &[String]) -> Vec<usize> {
     if keys.iter().all(|key| *key == keys[0]) {
-        return (0..keys.len())
-            .map(|i| PALETTE[i % PALETTE.len()])
-            .collect();
+        return (0..keys.len()).collect();
     }
     let mut seen: Vec<&String> = Vec::new();
     keys.iter()
         .map(|key| {
-            let position = seen.iter().position(|k| *k == key).unwrap_or_else(|| {
+            seen.iter().position(|k| *k == key).unwrap_or_else(|| {
                 seen.push(key);
                 seen.len() - 1
-            });
-            PALETTE[position % PALETTE.len()]
+            })
         })
         .collect()
 }
 
-/// The color of each commit, given which refs reach it (see `reach_masks`).
-/// Each commit takes the color of the first ref reaching it, trying refs with
-/// no commits of their own first. So if `feature` is ahead of `origin/feature`,
-/// the history they share takes the remote's color and only the commits ahead
-/// take the local one, and the two colors always show.
-fn commit_colors(masks: &[u64], colors: &[Color]) -> Vec<Color> {
-    let has_own_commits = |bit: usize| masks.iter().any(|mask| *mask == 1 << bit);
+/// A branch's color, by its number from `ref_branches`.
+fn branch_color(branch: usize) -> Color {
+    PALETTE[branch % PALETTE.len()]
+}
+
+/// The color of each commit, given which refs reach it (see `reach_masks`) and
+/// the branch each ref belongs to: that of the branch furthest behind among
+/// them, the one with the fewest commits since they parted. So if `feature` is
+/// ahead of `main`, the history they share takes main's color, and only the
+/// commits ahead take feature's. A branch is as far along as the furthest of
+/// its refs, so that pushing or pulling it changes no color. Between branches
+/// as far along as each other, the first one selected gives it.
+fn commit_colors(masks: &[u64], branches: &[usize]) -> Vec<Color> {
     // Masks only have room for the first MAX_MASK_BITS refs.
-    let mut order: Vec<usize> = (0..colors.len().min(MAX_MASK_BITS)).collect();
-    // Stable, so refs in the same situation keep their selection order.
-    order.sort_by_key(|&bit| has_own_commits(bit));
+    let refs = branches.len().min(MAX_MASK_BITS);
+    // What two refs share counts the same for both, so the one that reaches
+    // fewer commits in all has fewer since they parted.
+    let reached: Vec<usize> = (0..refs)
+        .map(|bit| masks.iter().filter(|&mask| mask & (1 << bit) != 0).count())
+        .collect();
+    let furthest = |branch: usize| {
+        let its_refs = (0..refs).filter(|&bit| branches[bit] == branch);
+        its_refs.map(|bit| reached[bit]).max()
+    };
+    let mut order: Vec<usize> = (0..refs).collect();
+    // Stable, so ties keep the order they were selected in.
+    order.sort_by_cached_key(|&bit| furthest(branches[bit]));
     masks
         .iter()
         .map(|mask| {
             let first = order.iter().find(|&&bit| mask & (1 << bit) != 0);
-            first.map_or(PALETTE[0], |&bit| colors[bit])
+            first.map_or(PALETTE[0], |&bit| branch_color(branches[bit]))
         })
         .collect()
 }
@@ -945,9 +959,10 @@ impl GraphPanel {
                 branch.map_or(tip.name.clone(), |branch| branch.local_name.clone())
             })
             .collect();
-        self.colors = ref_colors(&color_keys);
+        let ref_branches = ref_branches(&color_keys);
+        self.colors = ref_branches.iter().map(|&b| branch_color(b)).collect();
         let shas: Vec<String> = self.tips.iter().map(|tip| tip.sha.clone()).collect();
-        self.commit_colors = commit_colors(&reach_masks(&self.commits, &shas), &self.colors);
+        self.commit_colors = commit_colors(&reach_masks(&self.commits, &shas), &ref_branches);
         for index in 0..self.commits.len() {
             if self.stash_at(index).is_some() {
                 self.commit_colors[index] = STASH_COLOR;
@@ -1762,33 +1777,125 @@ mod tests {
     #[test]
     fn local_ahead_shows_shared_history_in_the_remote_color() {
         // A commit only on local, then history on both.
-        assert_eq!(
-            commit_colors(&[0b01, 0b11], &[LOCAL, REMOTE]),
-            [LOCAL, REMOTE]
-        );
+        assert_eq!(commit_colors(&[0b01, 0b11], &[0, 1]), [LOCAL, REMOTE]);
     }
 
     #[test]
     fn remote_ahead_shows_shared_history_in_the_local_color() {
         // A commit only on the remote, then history on both.
+        assert_eq!(commit_colors(&[0b10, 0b11], &[0, 1]), [REMOTE, LOCAL]);
+    }
+
+    #[test]
+    fn diverged_shows_shared_history_in_the_color_of_the_one_with_fewer_commits() {
+        // Two commits only on local, one only on the remote.
+        let colors = commit_colors(&[0b01, 0b01, 0b10, 0b11], &[0, 1]);
+        assert_eq!(colors, [LOCAL, LOCAL, REMOTE, REMOTE]);
+        let colors = commit_colors(&[0b01, 0b10, 0b10, 0b11], &[0, 1]);
+        assert_eq!(colors, [LOCAL, REMOTE, REMOTE, LOCAL]);
+    }
+
+    #[test]
+    fn diverged_by_as_many_commits_shows_shared_history_in_the_first_color() {
+        let colors = commit_colors(&[0b01, 0b10, 0b11], &[0, 1]);
+        assert_eq!(colors, [LOCAL, REMOTE, LOCAL]);
+    }
+
+    /// The colors of `commits` as the graph gives them, for refs given as
+    /// their branch's name and the commit they point at.
+    fn colors_with(commits: &[Commit], refs: &[(&str, &str)]) -> Vec<Color> {
+        let keys: Vec<String> = refs.iter().map(|(key, _)| key.to_string()).collect();
+        let tips: Vec<String> = refs.iter().map(|(_, sha)| sha.to_string()).collect();
+        commit_colors(&reach_masks(commits, &tips), &ref_branches(&keys))
+    }
+
+    #[test]
+    fn a_branch_ahead_of_main_leaves_mains_history_its_color() {
+        let commits = [
+            commit("unpushed", &["pushed"]),
+            commit("pushed", &["base"]),
+            commit("base", &[]),
+        ];
+        let (first, second) = (PALETTE[0], PALETTE[1]);
+        // Whichever is selected first, and with or without its remotes.
+        let (local, remote) = (("feature", "unpushed"), ("feature", "pushed"));
+        let main = ("main", "base");
         assert_eq!(
-            commit_colors(&[0b10, 0b11], &[LOCAL, REMOTE]),
-            [REMOTE, LOCAL]
+            colors_with(&commits, &[local, remote, main]),
+            [first, first, second]
+        );
+        assert_eq!(
+            colors_with(&commits, &[local, remote, main, main]),
+            [first, first, second]
+        );
+        assert_eq!(
+            colors_with(&commits, &[main, local, remote]),
+            [second, second, first]
+        );
+        // With everything pushed.
+        assert_eq!(
+            colors_with(&commits[1..], &[remote, remote, main]),
+            [first, second]
         );
     }
 
     #[test]
-    fn diverged_shows_shared_history_in_the_first_color() {
-        let colors = commit_colors(&[0b01, 0b10, 0b11], &[LOCAL, REMOTE]);
-        assert_eq!(colors, [LOCAL, REMOTE, LOCAL]);
+    fn branches_stacked_on_each_other_each_show_their_own_commits() {
+        let commits = [
+            commit("top", &["middle"]),
+            commit("middle", &["base"]),
+            commit("base", &[]),
+        ];
+        let refs = [("top", "top"), ("middle", "middle"), ("main", "base")];
+        assert_eq!(colors_with(&commits, &refs), PALETTE[..3]);
+    }
+
+    #[test]
+    fn a_branch_counts_as_far_along_as_the_furthest_of_it_and_its_remote() {
+        // feature's three commits, one of them pushed, and two on main.
+        let commits = [
+            commit("f3", &["f2"]),
+            commit("f2", &["f1"]),
+            commit("f1", &["base"]),
+            commit("m2", &["m1"]),
+            commit("m1", &["base"]),
+            commit("base", &[]),
+        ];
+        let (feature, main) = (PALETTE[0], PALETTE[1]);
+        let expected = [feature, feature, feature, main, main, main];
+        // However much of feature is pushed, or fetched but not pulled.
+        for (local, remote) in [("f3", "f1"), ("f3", "f3"), ("f1", "f3")] {
+            let refs = [("feature", local), ("feature", remote), ("main", "m2")];
+            assert_eq!(colors_with(&commits, &refs), expected);
+        }
+    }
+
+    #[test]
+    fn a_branch_diverged_from_its_remote_counts_as_the_longer_of_the_two() {
+        // feature amended after a push, so each side has a commit of its own,
+        // which together would be as many as main's two.
+        let commits = [
+            commit("m2", &["m1"]),
+            commit("m1", &["base"]),
+            commit("amended", &["base"]),
+            commit("pushed", &["base"]),
+            commit("base", &[]),
+        ];
+        let refs = [
+            ("main", "m2"),
+            ("feature", "amended"),
+            ("feature", "pushed"),
+        ];
+        let (main, feature) = (PALETTE[0], PALETTE[1]);
+        assert_eq!(
+            colors_with(&commits, &refs),
+            [main, main, feature, feature, feature]
+        );
     }
 
     #[test]
     fn in_sync_is_all_the_first_color() {
-        assert_eq!(
-            commit_colors(&[0b11, 0b11], &[LOCAL, REMOTE]),
-            [LOCAL, LOCAL]
-        );
+        assert_eq!(commit_colors(&[0b11, 0b11], &[0, 1]), [LOCAL, LOCAL]);
     }
 
     #[test]
@@ -1796,26 +1903,25 @@ mod tests {
         let tips: Vec<String> = (0..70).map(|i| format!("tip{i}")).collect();
         let commits: Vec<Commit> = tips.iter().map(|tip| commit(tip, &[])).collect();
         let masks = reach_masks(&commits, &tips);
-        let colors = commit_colors(&masks, &ref_colors(&tips));
+        let colors = commit_colors(&masks, &ref_branches(&tips));
         assert_eq!(colors.len(), 70);
     }
 
     #[test]
     fn a_lone_branch_and_its_remote_get_different_colors() {
         let keys = ["feature", "feature"].map(str::to_string);
-        assert_eq!(ref_colors(&keys), [PALETTE[0], PALETTE[1]]);
+        assert_eq!(ref_branches(&keys), [0, 1]);
     }
 
     #[test]
     fn no_refs_means_no_colors() {
-        assert!(ref_colors(&[]).is_empty());
+        assert!(ref_branches(&[]).is_empty());
     }
 
     #[test]
     fn a_branch_and_its_remotes_share_a_color() {
         let keys = ["feature", "main", "feature"].map(str::to_string);
-        let colors = ref_colors(&keys);
-        assert_eq!(colors, [PALETTE[0], PALETTE[1], PALETTE[0]]);
+        assert_eq!(ref_branches(&keys), [0, 1, 0]);
     }
 
     #[test]
