@@ -77,8 +77,8 @@ const STASH_PICKER_KEYS: [(&str, &str); 6] = [
 /// The keys shown on the pickers that choose refs to compare.
 const COMPARE_PICKER_KEYS: [(&str, &str); 4] = [
     ("i", "type"),
-    ("ctrl-v", "paste"),
     ("enter", "choose"),
+    ("ctrl-v", "paste"),
     ("esc", "close"),
 ];
 /// Below this width, a diff or details take the whole width rather than

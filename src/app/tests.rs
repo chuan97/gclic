@@ -2750,3 +2750,18 @@ fn the_focused_pane_and_the_tab_are_in_the_repos_colour_while_the_bar_shows() {
     assert!(colors[1..].contains(&Color::Cyan));
     assert_eq!(colors[1..].iter().filter(|&&c| c == ui::DIM).count(), 2);
 }
+
+#[test]
+fn a_narrow_commit_box_keeps_the_key_that_commits() {
+    let repo = TestRepo::with_history();
+    repo.write("README.md", "# Test\n\nChanged.\n");
+    let mut app = app_on(&repo);
+    app.focus_left(Pane::Changes);
+    press(&mut app, KeyCode::Char('c'));
+    let wide = screen(&mut app);
+    assert!(wide.contains(" ctrl-enter commit · esc close, keeping it "));
+    // As wide as the sidebar in Neovim.
+    let narrow = screen_at(&mut app, 40, 40);
+    assert!(narrow.contains(" ctrl-enter commit "), "{narrow}");
+    assert!(!narrow.contains("keeping it"), "{narrow}");
+}

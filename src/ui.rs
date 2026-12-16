@@ -404,10 +404,15 @@ pub fn text_popup(
     scroll: &mut Scroll,
 ) {
     scroll.fit(popup.height.saturating_sub(2) as usize, lines.len());
+    let room = popup.width.saturating_sub(2);
     let closing = if scroll.max > 0 {
-        key_hints(&[("j/k", "scroll"), ("any other key", "closes")], None)
+        key_hints(
+            &[("j/k", "scroll"), ("any other key", "closes")],
+            None,
+            room,
+        )
     } else {
-        key_hints(&[("any key", "closes")], None)
+        key_hints(&[("any key", "closes")], None, room)
     };
     frame.render_widget(Clear, popup);
     let block = block.title_bottom(closing);
@@ -444,7 +449,20 @@ pub fn enter_diff_hint(
 /// Keys and what they do, for a popup's bottom border: keys in `KEY` and
 /// actions in the normal colour. The key for the action named `danger`, if
 /// any, is bold red instead, as it's the key that's about to be pressed.
-pub fn key_hints(hints: &[(&str, &str)], danger: Option<&str>) -> Line<'static> {
+///
+/// Those that don't fit in `room` columns, between the border's corners, are
+/// left out, the last ones first. So the key that matters most goes first and
+/// `esc` last, as it closes anything and is the one to guess.
+pub fn key_hints(hints: &[Hint], danger: Option<&str>, room: u16) -> Line<'static> {
+    let fitting = (1..=hints.len())
+        .rev()
+        .find(|&count| all_key_hints(&hints[..count], danger).width() <= room as usize)
+        .unwrap_or(hints.len().min(1));
+    all_key_hints(&hints[..fitting], danger)
+}
+
+/// `key_hints`, whether or not they fit.
+fn all_key_hints(hints: &[Hint], danger: Option<&str>) -> Line<'static> {
     // Nothing at all, as even padding would cut into the border.
     if hints.is_empty() {
         return Line::default();
@@ -662,7 +680,11 @@ mod tests {
 
     #[test]
     fn key_hints_colour_keys_and_the_dangerous_action() {
-        let line = key_hints(&[("enter", "discard"), ("esc", "cancel")], Some("discard"));
+        let line = key_hints(
+            &[("enter", "discard"), ("esc", "cancel")],
+            Some("discard"),
+            80,
+        );
         let text: String = line
             .spans
             .iter()
@@ -683,8 +705,24 @@ mod tests {
     }
 
     #[test]
+    fn key_hints_without_room_go_from_the_last() {
+        let hints = [("enter", "apply"), ("d", "drop"), ("esc", "close")];
+        let shown = |room| {
+            let line = key_hints(&hints, None, room);
+            line.spans.iter().map(|s| s.content.as_ref()).collect()
+        };
+        let all: String = shown(34);
+        assert_eq!(all, " enter apply · d drop · esc close ");
+        let without_esc: String = shown(33);
+        assert_eq!(without_esc, " enter apply · d drop ");
+        // The first stays, however narrow.
+        let first: String = shown(5);
+        assert_eq!(first, " enter apply ");
+    }
+
+    #[test]
     fn no_hints_leave_the_border_whole() {
-        assert_eq!(key_hints(&[], None).width(), 0);
+        assert_eq!(key_hints(&[], None, 80).width(), 0);
     }
 
     #[test]

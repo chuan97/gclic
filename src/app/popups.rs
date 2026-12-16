@@ -229,8 +229,8 @@ impl App {
                 let ticked = self.graph.shown_refs();
                 let hints = [
                     ("space", "tick"),
-                    ("ctrl-a", "all or none"),
                     ("enter", "apply"),
+                    ("ctrl-a", "all or none"),
                     ("esc", "close"),
                 ];
                 let picker = Picker::multi("Graph branches", names, ticked)
@@ -256,6 +256,9 @@ impl App {
 
     pub(super) fn render_modal(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        // For the keys on a popup's border, which widens to the whole screen
+        // for them if it has to.
+        let room = area.width.saturating_sub(2);
         // Of the confirmations, only switching worktrees loses nothing, as
         // long as there are no comments, so only its key isn't red.
         let harmless = matches!(self.modal, Modal::Confirm(Confirm::SwitchWorktree { .. }))
@@ -401,7 +404,7 @@ impl App {
                     }
                 };
                 let danger = (!harmless).then_some(action);
-                let hints = ui::key_hints(&[("enter", action), ("esc", "cancel")], danger);
+                let hints = ui::key_hints(&[("enter", action), ("esc", "cancel")], danger, room);
                 // The borders, plus a row in case a long path or ref wraps.
                 let height = body.len() as u16 + 3;
                 render_popup(frame, area, title, body, hints, (56, height), ui::accent());
@@ -409,7 +412,8 @@ impl App {
             Modal::ConfirmQuit => {
                 // Quitting loses whatever was open: the graph's branches, the
                 // comparison, expanded commits. gclic starts from scratch.
-                let hints = ui::key_hints(&[("enter", "quit"), ("esc", "cancel")], Some("quit"));
+                let hints =
+                    ui::key_hints(&[("enter", "quit"), ("esc", "cancel")], Some("quit"), room);
                 let mut body = vec![Line::raw("Quit gclic?")];
                 body.extend(
                     self.lost_comments()
@@ -433,7 +437,7 @@ impl App {
                     .anchor
                     .as_ref()
                     .map(|anchor| anchor.text.trim().to_string());
-                let hints = ui::key_hints(&[("ctrl-enter", "save"), ("esc", "cancel")], None);
+                let hints = ui::key_hints(&[("ctrl-enter", "save"), ("esc", "cancel")], None, room);
                 let title = format!(" Comment on {location} ");
                 render_text_box(frame, area, &title, quoted, &comment.draft, hints);
             }
@@ -441,6 +445,7 @@ impl App {
                 let hints = ui::key_hints(
                     &[("ctrl-enter", "commit"), ("esc", "close, keeping it")],
                     None,
+                    room,
                 );
                 // Says so when it takes every change, as nothing is staged.
                 let title = match self.staging.commits_all() {
@@ -456,7 +461,7 @@ impl App {
                     .map(|line| Line::raw(line.to_string()))
                     .collect();
                 let height = (body.len() as u16 + 3).min(20);
-                let hints = ui::key_hints(&[("any key", "closes")], None);
+                let hints = ui::key_hints(&[("any key", "closes")], None, room);
                 render_popup(
                     frame,
                     area,
