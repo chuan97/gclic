@@ -44,7 +44,10 @@ function M.target()
     return nil, "no release for this processor, " .. uname.machine
   end
   if uname.sysname == "Darwin" then
-    return machine .. "-apple-darwin"
+    if machine ~= "aarch64" then
+      return nil, "no release for Intel Macs"
+    end
+    return "aarch64-apple-darwin"
   elseif uname.sysname == "Linux" then
     return machine .. "-unknown-linux-gnu"
   elseif windows() and machine == "x86_64" then

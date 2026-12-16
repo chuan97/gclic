@@ -23,7 +23,7 @@ gclic is heavily inspired by the features I like and have grown accustomed to in
 
 ## Installation
 
-**On macOS and Linux**, with [Homebrew](https://brew.sh). Homebrew asks you to trust a tap that isn't its own, as gclic's is, first:
+**On macOS, on Apple Silicon, and Linux**, with [Homebrew](https://brew.sh). Homebrew asks you to trust a tap that isn't its own, as gclic's is, first:
 
 ```sh
 brew trust chuan97/tap
@@ -46,7 +46,7 @@ Each release also has the builds themselves, for macOS, Linux and Windows, on it
 
 gclic isn't signed, so the first time Windows may say it "protected your PC": choose *More info*, then *Run anyway*. It needs [Git for Windows](https://git-scm.com/download/win), and looks best in [Windows Terminal](https://aka.ms/terminal).
 
-**From source**, on any platform with [Rust](https://rustup.rs) installed:
+**From source**, on any platform with [Rust](https://rustup.rs) installed, as on an Intel Mac, which releases don't cover:
 
 ```sh
 cargo install --git https://github.com/chuan97/gclic
