@@ -54,21 +54,21 @@ pub fn set_repo_color(color: Option<Accent>) {
 }
 
 /// Where the user is, the focused pane's outline and the showing tab: in the
-/// repo's colour, or inside Neovim the accent, which is the editor's.
+/// repo's colour, inside Neovim too, or with the bar off the accent.
 pub fn here() -> Color {
-    let editor = crate::theme::ui_colors().focused_border;
     let repo = REPO_COLOR.get().map(|color| color.color());
-    editor.or(repo).unwrap_or_else(accent)
+    repo.unwrap_or_else(accent)
 }
 
 /// What a pane's border is drawn in: the repo's colour, dimmed unless it's
-/// focused, or inside Neovim the editor's colours for them.
+/// focused, as Neovim's plugin has the lines between windows. With the bar
+/// off, the accent, and the editor's colour or grey where not focused.
 pub fn border(focused: bool) -> Color {
     if focused {
         here()
     } else {
         let repo = REPO_COLOR.get().map(|color| color.dimmed());
-        crate::theme::ui_colors().border.or(repo).unwrap_or(DIM)
+        repo.or(crate::theme::ui_colors().border).unwrap_or(DIM)
     }
 }
 

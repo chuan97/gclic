@@ -342,6 +342,29 @@ vim.fn.delete(releases, "rf")
 check("installed already, nothing is downloaded", pcall(install.install, { say = function() end }))
 vim.fn.delete(data, "rf")
 
+-- The repo's colour, in the bar and the lines between windows, and back to the
+-- colour scheme's with the bar off.
+vim.cmd.cd(repo)
+vim.system({ "git", "-C", repo, "config", "gclic.color", "#c08040" }):wait()
+vim.api.nvim_set_hl(0, "WinSeparator", { fg = "#444444" })
+local function separator()
+  return string.format("#%06x", vim.api.nvim_get_hl(0, { name = "WinSeparator", link = false }).fg or 0)
+end
+gc.setup({ cmd = gclic, accent = true })
+wait("the lines between windows take the repo's colour, dimmed", function()
+  return separator() == "#604020"
+end)
+check("the bar shows", vim.o.showtabline == 2 and gc.tabline() ~= "")
+vim.cmd.colorscheme("habamax")
+check("a new colour scheme keeps them in the repo's colour", separator() == "#604020")
+vim.api.nvim_set_hl(0, "WinSeparator", { fg = "#444444" })
+vim.cmd.doautocmd("ColorScheme")
+vim.system({ "git", "-C", repo, "config", "gclic.colorBar", "false" }):wait()
+gc.refresh_accent()
+wait("with the bar off, they're the colour scheme's again", function()
+  return separator() == "#444444"
+end)
+
 vim.fn.delete(repo, "rf")
 if not failed then
   print("all checks passed")

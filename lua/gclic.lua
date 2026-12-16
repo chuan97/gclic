@@ -74,8 +74,9 @@ M.config = {
   -- looks as it does in the editor, or "gclic", VS Code Dark Modern's, which
   -- gclic has on its own.
   diff_colors = "editor",
-  -- A bar across the top in the repo's colour, with its name, as gclic shows
-  -- them, which gclic works out (`gclic --color`).
+  -- The repo's colour in Neovim, which gclic works out (`gclic --color`): a
+  -- bar across the top, with the repo's name, and the lines between windows,
+  -- dimmed, as gclic outlines its own panes.
   accent = true,
 }
 
@@ -85,9 +86,11 @@ local terminal = { palette = {}, fg = nil, bg = nil }
 
 -- The repo the working folder is in, and gclic's colour for it: nil for each
 -- outside a repo, and for the colour while gclic's bar is turned off.
-local accent = { color = nil, root = nil, asked = 0 }
+local accent = { color = nil, dimmed = nil, root = nil, asked = 0 }
 -- The tabline as it was, to put back where there's no bar.
 local plain_showtabline = nil
+-- And the colour scheme's lines between windows, while they're in the repo's.
+local plain_separator = nil
 
 --- The gclic to run: the `cmd` set, or the one the plugin installed, or
 --- `gclic` on the PATH.
@@ -125,8 +128,23 @@ function M.tabline()
   return "%#GclicAccentBar#" .. line .. "%#GclicAccentFolder# " .. escape(folder) .. "%#GclicAccentName#" .. escape(name) .. " "
 end
 
---- Shows the bar for the repo as last found, or the tabline as it was.
+--- Draws the lines between windows in the repo's colour, dimmed, or as the
+--- colour scheme has them.
+local function draw_separators()
+  if accent.color and accent.dimmed then
+    plain_separator = plain_separator or vim.api.nvim_get_hl(0, { name = "WinSeparator" })
+    local plain = vim.api.nvim_get_hl(0, { name = "WinSeparator", link = false })
+    vim.api.nvim_set_hl(0, "WinSeparator", { fg = accent.dimmed, bg = plain.bg })
+  elseif plain_separator then
+    vim.api.nvim_set_hl(0, "WinSeparator", plain_separator)
+    plain_separator = nil
+  end
+end
+
+--- Shows the repo as last found, in the bar and the lines between windows, or
+--- puts both back as they were.
 local function draw_accent()
+  draw_separators()
   if plain_showtabline == nil then
     plain_showtabline = vim.o.showtabline
   end
@@ -167,6 +185,8 @@ function M.refresh_accent()
       local found = result.code == 0
       accent.color = found and lines[1]:match("^#%x%x%x%x%x%x$") or nil
       accent.root = found and lines[2] ~= "" and lines[2] or nil
+      -- Not from a gclic older than the plugin.
+      accent.dimmed = found and (lines[3] or ""):match("^#%x%x%x%x%x%x$") or nil
       draw_accent()
     end)
   end)
@@ -982,8 +1002,15 @@ function M.setup(opts)
   if M.config.accent then
     local group = vim.api.nvim_create_augroup("gclic_accent", { clear = true })
     vim.api.nvim_create_autocmd("DirChanged", { group = group, callback = M.refresh_accent })
-    -- A new colour scheme clears the bar's colours.
-    vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = draw_accent })
+    -- A new colour scheme clears the bar's colours, and has its own lines
+    -- between windows.
+    vim.api.nvim_create_autocmd("ColorScheme", {
+      group = group,
+      callback = function()
+        plain_separator = nil
+        draw_accent()
+      end,
+    })
     M.refresh_accent()
   end
   -- The windows follow the terminal's size, and gclic redraws to fit them.

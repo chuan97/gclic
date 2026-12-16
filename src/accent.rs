@@ -51,15 +51,27 @@ impl Accent {
 
     /// The colour at half its strength, for the outlines of the panes not
     /// focused: the same hue, but dark enough to stay in the background.
-    pub fn dimmed(&self) -> Color {
+    fn half(&self) -> (u8, u8, u8) {
         let (r, g, b) = self.rgb;
-        Color::Rgb(r / 2, g / 2, b / 2)
+        (r / 2, g / 2, b / 2)
+    }
+
+    pub fn dimmed(&self) -> Color {
+        let (r, g, b) = self.half();
+        Color::Rgb(r, g, b)
+    }
+
+    pub fn dimmed_hex(&self) -> String {
+        hex(self.half())
     }
 
     pub fn hex(&self) -> String {
-        let (r, g, b) = self.rgb;
-        format!("#{r:02x}{g:02x}{b:02x}")
+        hex(self.rgb)
     }
+}
+
+fn hex((r, g, b): (u8, u8, u8)) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// The repo's name as everyone with a clone would know it: the last part of

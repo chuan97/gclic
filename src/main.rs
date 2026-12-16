@@ -67,19 +67,20 @@ fn main() -> Result<()> {
 
 /// `gclic --color`, for the Neovim plugin, or anything else that wants to
 /// show a repo in the colour gclic gives it: the colour, as `#rrggbb`, or an
-/// empty line if the colour bar is turned off, then the repo's folder. Fails
-/// outside a repo.
+/// empty line if the colour bar is turned off, then the repo's folder, then
+/// the colour dimmed, as for a pane not focused. Fails outside a repo.
 fn print_color(repo: Option<Repo>) -> ! {
     let Some(repo) = repo else {
         eprintln!("gclic: not in a git repo");
         std::process::exit(1);
     };
-    let color = if accent::bar_shown(&repo) {
-        accent::Accent::of(&repo).hex()
+    let (color, dimmed) = if accent::bar_shown(&repo) {
+        let accent = accent::Accent::of(&repo);
+        (accent.hex(), accent.dimmed_hex())
     } else {
-        String::new()
+        Default::default()
     };
-    println!("{color}\n{}", repo.root().display());
+    println!("{color}\n{}\n{dimmed}", repo.root().display());
     std::process::exit(0);
 }
 
