@@ -369,8 +369,8 @@ impl Picker {
     pub fn render(&mut self, frame: &mut Frame, area: Rect) {
         let popup = ui::centered(area, 60, 20);
         frame.render_widget(Clear, popup);
-        let block = ui::panel(self.title.clone(), true)
-            .title_bottom(ui::key_hints(&self.shown_hints(), None));
+        let block =
+            ui::popup(self.title.clone()).title_bottom(ui::key_hints(&self.shown_hints(), None));
         let inner = block.inner(popup);
         frame.render_widget(block, popup);
         if inner.height == 0 {

@@ -49,6 +49,13 @@ impl Accent {
         Color::Rgb(r, g, b)
     }
 
+    /// The colour at half its strength, for the outlines of the panes not
+    /// focused: the same hue, but dark enough to stay in the background.
+    pub fn dimmed(&self) -> Color {
+        let (r, g, b) = self.rgb;
+        Color::Rgb(r / 2, g / 2, b / 2)
+    }
+
     pub fn hex(&self) -> String {
         let (r, g, b) = self.rgb;
         format!("#{r:02x}{g:02x}{b:02x}")

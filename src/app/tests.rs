@@ -2713,3 +2713,40 @@ fn the_command_log_keeps_what_changed_the_repo_and_how_it_went() {
         "{shown}"
     );
 }
+
+#[test]
+fn the_focused_pane_and_the_tab_are_in_the_repos_colour_while_the_bar_shows() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let repo = TestRepo::with_history();
+    let mut app = app_on(&repo);
+    let repo_color = app.accent.color();
+    // The colour of the showing tab's name, below the bar if there is one,
+    // then of the top left corner of each pane, top to bottom.
+    let corners = |app: &mut App| -> Vec<Color> {
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let tab = &buffer[(2, u16::from(app.accent_bar))];
+        assert_eq!(tab.symbol(), "R");
+        (0..40)
+            .map(|y| &buffer[(0, y)])
+            .filter(|cell| cell.symbol() == "╭")
+            .fold(vec![tab.fg], |colors, cell| {
+                [colors, vec![cell.fg]].concat()
+            })
+    };
+    let colors = corners(&mut app);
+    assert_eq!(colors[0], repo_color);
+    assert_eq!(colors[1..].iter().filter(|&&c| c == repo_color).count(), 1);
+    assert_eq!(
+        colors.iter().filter(|&&c| c == app.accent.dimmed()).count(),
+        2
+    );
+    app.accent_bar = false;
+    let colors = corners(&mut app);
+    assert!(!colors.contains(&repo_color));
+    assert_eq!(colors[0], Color::Cyan);
+    assert!(colors[1..].contains(&Color::Cyan));
+    assert_eq!(colors[1..].iter().filter(|&&c| c == ui::DIM).count(), 2);
+}

@@ -6,6 +6,7 @@ use super::*;
 impl App {
     pub fn render(&mut self, frame: &mut Frame) {
         self.update_sync_hints();
+        ui::set_repo_color(self.accent_bar.then_some(self.accent));
         // In Neovim's sidebar, the editor's own bar shows the repo's colour.
         let bar_shown = self.accent_bar && self.sidebar.is_none();
         let [bar, tabs, main, status] = Layout::vertical([
@@ -88,7 +89,7 @@ impl App {
         for (tab, label) in labels {
             if tab == self.tab {
                 let style = Style::default()
-                    .fg(ui::accent())
+                    .fg(ui::here())
                     .bg(ui::selected_bg())
                     .add_modifier(Modifier::BOLD);
                 spans.push(Span::styled(label, style));

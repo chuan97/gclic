@@ -274,7 +274,7 @@ impl HelpPopup {
         ui::text_popup(
             frame,
             popup,
-            ui::panel(" Help ".to_string(), true),
+            ui::popup(" Help ".to_string()),
             lines,
             &mut self.scroll,
         );

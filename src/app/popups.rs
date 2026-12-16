@@ -538,7 +538,7 @@ pub(super) fn render_popup(
     let width = width.max(hints.width() as u16 + 4);
     let popup = ui::centered(area, width, height);
     frame.render_widget(Clear, popup);
-    let block = ui::panel(title.to_string(), true)
+    let block = ui::popup(title.to_string())
         .border_style(Style::default().fg(color))
         .title_bottom(hints);
     let paragraph = Paragraph::new(body).block(block).wrap(Wrap { trim: false });
@@ -584,9 +584,7 @@ pub(super) fn render_text_box(
     let hidden = lines.len().saturating_sub(room);
     let popup = ui::centered(area, width, height);
     frame.render_widget(Clear, popup);
-    let block = ui::panel(title.to_string(), true)
-        .border_style(Style::default().fg(ui::accent()))
-        .title_bottom(hints);
+    let block = ui::popup(title.to_string()).title_bottom(hints);
     frame.render_widget(Paragraph::new(lines.split_off(hidden)).block(block), popup);
 }
 

@@ -253,7 +253,7 @@ impl OutputPopup {
             .min(area.width.saturating_sub(4).max(1));
         let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
         let popup = ui::centered(area, width, height);
-        let mut block = ui::panel(self.title.clone(), true);
+        let mut block = ui::popup(self.title.clone());
         if self.failed {
             block = block.border_style(Style::default().fg(ui::error()));
         }

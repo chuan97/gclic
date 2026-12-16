@@ -1,5 +1,6 @@
 //! Small drawing helpers shared by the panels.
 
+use crate::accent::Accent;
 use crate::git::{DiffSource, FileEntry, Lines};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -7,6 +8,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear};
+use std::cell::Cell;
 
 /// The selected row's background: the editor's, inside Neovim, which its
 /// plugin passes in `$GCLIC_SELECTED_BG` as `#rrggbb`, so gclic looks like
@@ -39,13 +41,34 @@ pub fn accent() -> Color {
         .unwrap_or(Color::Cyan)
 }
 
-/// What a pane's border, git's changes and errors are drawn in: the editor's
-/// colours for them inside Neovim, or gclic's own.
+thread_local! {
+    /// The repo's colour, for `here` and `border`. Only the thread that draws
+    /// has one.
+    static REPO_COLOR: Cell<Option<Accent>> = const { Cell::new(None) };
+}
+
+/// Sets the repo's colour, for the showing tab and the panes' outlines. With
+/// None they're in the accent, and grey where not focused.
+pub fn set_repo_color(color: Option<Accent>) {
+    REPO_COLOR.set(color);
+}
+
+/// Where the user is, the focused pane's outline and the showing tab: in the
+/// repo's colour, or inside Neovim the accent, which is the editor's.
+pub fn here() -> Color {
+    let editor = crate::theme::ui_colors().focused_border;
+    let repo = REPO_COLOR.get().map(|color| color.color());
+    editor.or(repo).unwrap_or_else(accent)
+}
+
+/// What a pane's border is drawn in: the repo's colour, dimmed unless it's
+/// focused, or inside Neovim the editor's colours for them.
 pub fn border(focused: bool) -> Color {
     if focused {
-        accent()
+        here()
     } else {
-        crate::theme::ui_colors().border.unwrap_or(DIM)
+        let repo = REPO_COLOR.get().map(|color| color.dimmed());
+        crate::theme::ui_colors().border.or(repo).unwrap_or(DIM)
     }
 }
 
@@ -447,8 +470,18 @@ pub fn key_hints(hints: &[(&str, &str)], danger: Option<&str>) -> Line<'static> 
     Line::from(spans).right_aligned()
 }
 
+/// A pane's outline and title.
 pub fn panel(title: String, focused: bool) -> Block<'static> {
-    let color = border(focused);
+    outlined(title, border(focused))
+}
+
+/// A popup's outline and title: in the accent rather than the repo's colour,
+/// which could be a red like an error's, or the yellow of its keys.
+pub fn popup(title: String) -> Block<'static> {
+    outlined(title, accent())
+}
+
+fn outlined(title: String, color: Color) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
