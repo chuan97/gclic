@@ -489,17 +489,18 @@ impl BranchesPanel {
         // Where it's checked out goes first when there's no room, as the `+`
         // still says it's elsewhere. Then the name, of which the start stays.
         // Too little of it to read goes altogether, rather than leave `in …`.
-        let mut shrinkable = vec![(0, 10)];
+        let mut place = Vec::new();
         let taken = Line::from(spans.clone()).width();
         let room = width.saturating_sub(taken);
         if let Some(elsewhere) = elsewhere {
             let text = format!("  in {elsewhere}");
             if text.chars().count() <= room || room >= 12 {
-                shrinkable.insert(0, (spans.len(), 0));
+                place.push((spans.len(), 0));
                 spans.push(Span::styled(text, Style::default().fg(ui::DIM)));
             }
         }
-        let line = ui::fit(Line::from(spans), &shrinkable, width);
+        let line = ui::fit_middle(Line::from(spans), &place, width);
+        let line = ui::fit(line, &[(0, 10)], width);
         // Only while focused, as the list shows just the checked-out
         // branch otherwise: `selected` is false then.
         ui::selected(line, selected, true)
@@ -599,7 +600,11 @@ mod tests {
         let mut panel = panel_on(&["main", "feature"], "main", "main");
         panel.rows.get_mut("feature").unwrap().elsewhere = Some("../app-feature".into());
         assert_eq!(line_text(&panel, "feature"), "+ feature  in ../app-feature");
-        // Where gives way first, as the + still says it's elsewhere.
+        // Short of room, where gives way in the middle, as paths do.
+        let shorter = panel.branch_line("feature", false, 24);
+        let shorter: String = shorter.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(shorter, "+ feature  in ../…eature");
+        // Then it goes, as the + still says it's elsewhere.
         let narrow = panel.branch_line("feature", false, 12);
         let narrow: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(narrow, "+ feature");

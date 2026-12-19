@@ -272,7 +272,7 @@ impl FileList {
             Span::styled(format!("{name}/"), dim),
         ]);
         if !folded {
-            return line;
+            return ui::fit_middle(line, &[(1, NAME_KEPT)], width);
         }
         let inside = format!("{path}/");
         let lines = ui::total_lines(
@@ -282,7 +282,7 @@ impl FileList {
                 .map(|file| file.lines),
         );
         // Most of the name gives way to the counts, as in a file's row.
-        ui::fit(ui::with_line_counts(line, lines), &[(1, NAME_KEPT)], width)
+        ui::fit_middle(ui::with_line_counts(line, lines), &[(1, NAME_KEPT)], width)
     }
 
     pub fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
@@ -319,7 +319,7 @@ impl FileList {
                             focused,
                         );
                         // Most of the name gives way to the counts.
-                        ui::fit(
+                        ui::fit_middle(
                             ui::with_line_counts(line, file.lines),
                             &[(NAME, NAME_KEPT)],
                             width,
@@ -667,5 +667,18 @@ mod tests {
         assert_eq!(text(&file_line(file, false, false)), " M app.rs  src/ui");
         let top = &files(&["README.md"])[0];
         assert_eq!(text(&file_line(top, false, false)), " M README.md");
+    }
+
+    #[test]
+    fn a_name_too_long_for_its_row_keeps_both_ends() {
+        let mut list = list(&["services/payments/src/test_user_authentication_flow.py"]);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 2)).unwrap();
+        terminal
+            .draw(|frame| list.render(frame, frame.area(), true))
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("▼ services/…nts/src/"), "{screen}");
+        assert!(screen.contains("M test_use…flow.py"), "{screen}");
     }
 }

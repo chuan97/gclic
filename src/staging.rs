@@ -383,7 +383,7 @@ impl StagingPanel {
             for entry in files {
                 let line = file_line(entry, index == self.cursor.index, focused);
                 // The folder gives way first, then most of the name, to the counts.
-                lines.push(ui::fit(
+                lines.push(ui::fit_middle(
                     ui::with_line_counts(line, entry.lines),
                     &[(FOLDER, 0), (NAME, NAME_KEPT)],
                     inner.width as usize,

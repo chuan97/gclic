@@ -1370,7 +1370,7 @@ impl GraphPanel {
         line.spans = spans;
         // The folder gives way to the counts, then most of the name.
         let line = ui::with_line_counts(line, expanded.files[file].lines);
-        ui::fit(line, &[(at + FOLDER, 0), (at + NAME, NAME_KEPT)], width)
+        ui::fit_middle(line, &[(at + FOLDER, 0), (at + NAME, NAME_KEPT)], width)
     }
 
     /// The graph's lines carrying on below a commit, then the gap to where

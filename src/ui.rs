@@ -184,10 +184,14 @@ pub fn shorten_middle(text: &str, width: usize) -> String {
     format!("{head}…{tail}")
 }
 
+/// The fewest characters worth showing of a span that can go altogether.
+const FEWEST_KEPT: usize = 6;
+
 /// `line` made to fit in `width` columns, so what's at its end, like line
 /// counts or an author, still shows. Each `(span, keep)` in `shrinkable` is
 /// cut short in turn, as far as needed, down to `keep` characters after its
-/// leading spaces. A span allowed to keep nothing goes, spaces and all.
+/// leading spaces. A span allowed to keep nothing goes, spaces and all, once
+/// there's only room for too little of it to read.
 pub fn fit<'a>(line: Line<'a>, shrinkable: &[(usize, usize)], width: usize) -> Line<'a> {
     fit_with(line, shrinkable, width, shorten)
 }
@@ -221,7 +225,7 @@ fn fit_with<'a>(
         if room >= length {
             continue;
         }
-        span.content = if room == 0 {
+        span.content = if keep == 0 && room < FEWEST_KEPT {
             String::new()
         } else {
             format!("{gap}{}", cut(text, room))
@@ -793,10 +797,20 @@ mod tests {
         );
         // The folder gives way first, keeping its gap.
         assert_eq!(
-            text(fit(row(), &[(2, 0), (1, 1)], 26)),
-            " M model.py  src/…  +3 −20"
+            text(fit(row(), &[(2, 0), (1, 1)], 27)),
+            " M model.py  src/d…  +3 −20"
         );
-        // Then it goes, and the name is cut.
+        // From its middle, if asked to.
+        assert_eq!(
+            text(fit_middle(row(), &[(2, 0), (1, 1)], 27)),
+            " M model.py  src…ta  +3 −20"
+        );
+        // Too little of it to read goes altogether.
+        assert_eq!(
+            text(fit(row(), &[(2, 0), (1, 1)], 26)),
+            " M model.py  +3 −20"
+        );
+        // Then the name is cut.
         assert_eq!(text(fit(row(), &[(2, 0), (1, 1)], 16)), " M mode…  +3 −20");
         // Never past what a span keeps: the end is cut off then.
         assert_eq!(text(fit(row(), &[(2, 0), (1, 1)], 5)), " M …  +3 −20");
