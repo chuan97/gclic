@@ -22,7 +22,10 @@ pub fn bar_shown(repo: &Repo) -> bool {
 /// as strong as the others: light enough to read on a dark background, and
 /// not garish.
 const LIGHTNESS: f64 = 0.72;
-const CHROMA: f64 = 0.12;
+const CHROMA: f64 = 0.135;
+
+/// Where the hash starts, which decides how names spread over the hues.
+const SEED: u64 = 870157543;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Accent {
@@ -96,7 +99,7 @@ fn name_from_url(url: &str) -> Option<String> {
 /// A colour from a name: its hash picks the hue.
 pub fn from_name(name: &str) -> (u8, u8, u8) {
     // FNV-1a, which is stable across versions and platforms, unlike std's hasher.
-    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut hash: u64 = 0xcbf29ce484222325 ^ SEED;
     for byte in name.to_lowercase().bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x100000001b3);
