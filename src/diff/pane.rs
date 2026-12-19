@@ -27,6 +27,9 @@ const CURRENT_BG: Color = Color::Rgb(26, 52, 46);
 const CURRENT_WORD_BG: Color = Color::Rgb(40, 98, 84);
 const INCOMING_BG: Color = Color::Rgb(26, 42, 64);
 const INCOMING_WORD_BG: Color = Color::Rgb(42, 74, 116);
+/// How much of the path stays in a title short of room. Past that, what comes
+/// after it is cut off instead.
+const PATH_KEPT: usize = 20;
 /// Columns moved by one sideways scroll.
 const SIDE_STEP: usize = 4;
 /// The line number in front of each side's text, as drawn by `side_line`.
@@ -594,22 +597,22 @@ impl DiffPane {
         end.saturating_sub(self.text_width)
     }
 
-    fn title(&self) -> String {
-        let title = match &self.source {
-            DiffSource::Unstaged(path) => format!(" {path} "),
-            DiffSource::Untracked(path) => format!(" {path} (untracked) "),
-            DiffSource::Conflict(path) => {
-                format!(" {path} (conflict: {}) ", conflict_sides(self.rebasing))
+    /// The file's path, and what its diff is of. In `width` columns, the path
+    /// gives way in the middle, so the rest still shows.
+    fn title(&self, width: usize) -> String {
+        let of = match &self.source {
+            DiffSource::Unstaged(_) => " ".to_string(),
+            DiffSource::Untracked(_) => " (untracked) ".to_string(),
+            DiffSource::Conflict(_) => {
+                format!(" (conflict: {}) ", conflict_sides(self.rebasing))
             }
-            DiffSource::Staged(path) => format!(" {path} (staged) "),
-            DiffSource::Commit { sha, path } => format!(" {path} @ {} ", git::short(sha)),
-            DiffSource::Refs { a, b, path } => format!(" {path}: {a} → {b} "),
+            DiffSource::Staged(_) => " (staged) ".to_string(),
+            DiffSource::Commit { sha, .. } => format!(" @ {} ", git::short(sha)),
+            DiffSource::Refs { a, b, .. } => format!(": {a} → {b} "),
             DiffSource::Stash {
-                path,
-                untracked: false,
-                ..
-            } => format!(" {path} (stashed) "),
-            DiffSource::Stash { path, .. } => format!(" {path} (stashed, untracked) "),
+                untracked: false, ..
+            } => " (stashed) ".to_string(),
+            DiffSource::Stash { .. } => " (stashed, untracked) ".to_string(),
         };
         // A new file or a conflict shows whole anyway.
         let whole = self.whole
@@ -617,11 +620,11 @@ impl DiffPane {
                 self.source,
                 DiffSource::Untracked(_) | DiffSource::Conflict(_)
             );
-        if whole {
-            format!("{title}· whole file ")
-        } else {
-            title
-        }
+        let whole = if whole { "· whole file " } else { "" };
+        let rest = format!("{of}{whole}");
+        let room = width.saturating_sub(1 + rest.chars().count());
+        let path = ui::shorten_middle(self.source.path(), room.max(PATH_KEPT));
+        format!(" {path}{rest}")
     }
 
     /// How many changes there are, and which one the active line is in, if any.
@@ -760,7 +763,7 @@ impl DiffPane {
     /// Draws the diff. `split` is the user's choice of layout, if they made
     /// one; otherwise it depends on the room there is.
     pub fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool, split: Option<bool>) {
-        let mut block = ui::panel(self.title(), focused);
+        let mut block = ui::panel(self.title(area.width.saturating_sub(2) as usize), focused);
         if let Some(counter) = self.change_counter() {
             block = block
                 .title_bottom(Line::styled(counter, Style::default().fg(ui::DIM)).right_aligned());
@@ -1204,6 +1207,32 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect()
+    }
+
+    #[test]
+    fn a_title_short_of_room_shortens_the_path_and_keeps_the_rest() {
+        let mut pane = pane_of(Vec::new());
+        let path = "crates/server/src/handlers/auth/login.rs".to_string();
+        pane.source = DiffSource::Staged(path.clone());
+        assert_eq!(pane.title(80), format!(" {path} (staged) "));
+        assert_eq!(
+            pane.title(44),
+            " crates/server/sr…rs/auth/login.rs (staged) "
+        );
+        pane.source = DiffSource::Refs {
+            a: "main".to_string(),
+            b: "feature/login".to_string(),
+            path,
+        };
+        assert_eq!(
+            pane.title(50),
+            " crates/server…uth/login.rs: main → feature/login "
+        );
+        // Enough of the path stays to tell the file.
+        assert_eq!(
+            pane.title(30),
+            " crates/ser…/login.rs: main → feature/login "
+        );
     }
 
     #[test]
