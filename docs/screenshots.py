@@ -347,6 +347,9 @@ LINES = {
 # lines reach. Same order as bead_char in src/graph.rs.
 BEAD_EDGES = ["", "r", "l", "lr", "d", "u", "ud", "dr", "dl", "ur", "ul", "udr", "udl", "dlr", "ulr", "udlr"]
 BEADS = {chr(0xF5EE + 2 * i + hollow): (edges, hollow == 1) for i, edges in enumerate(BEAD_EDGES) for hollow in (0, 1)}
+# The colour bar's line, ACCENT_LINE in src/app/layout.rs: the middle third of
+# its cell, which terminals draw themselves but browsers' fonts don't have.
+BAR = "\U0001FB0B"
 
 
 def line_shape(x, y, edges, stroke, rounded):
@@ -397,11 +400,18 @@ def to_svg(screen):
             for c in range(col, end):
                 char = line[c].data
                 cx = c * CELL_W
-                if char in LINES or char in BEADS:
+                if char in LINES or char in BEADS or char == BAR:
                     if text.strip():
                         parts.append(text_element(text, text_start, y, stroke, cell.bold))
                     text, text_start = "", c + 1
-                    if char in LINES:
+                    if char == BAR:
+                        # One band for a run of them, so it has no seams.
+                        if c == col or line[c - 1].data != BAR:
+                            run = c
+                            while run < end and line[run].data == BAR:
+                                run += 1
+                            parts.append(f'<rect x="{cx:.1f}" y="{y + CELL_H / 3:.1f}" width="{(run - c) * CELL_W:.1f}" height="{CELL_H / 3:.1f}" fill="{stroke}"/>')
+                    elif char in LINES:
                         parts.append(line_shape(cx, y, LINES[char], stroke, rounded=char in "╭╮╰╯"))
                     else:
                         edges, hollow = BEADS[char]
